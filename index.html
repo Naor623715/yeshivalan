@@ -28,7 +28,10 @@
   #stage { position: fixed; inset: 0; z-index: 1; overflow: hidden; }
   #frame { position: absolute; border: 0; background: #000;
     transition: left .25s ease, top .25s ease, width .25s ease, height .25s ease; }
-  #content-glow { position: absolute; pointer-events: none; box-shadow: 0 0 120px var(--glow); transition: all .25s ease; }
+  /* Sits over the iframe and paints everything outside the content rectangle, hiding
+     Instagram's header/footer and any letterbox remains. Clicks pass through. */
+  #content-glow { position: absolute; z-index: 2; pointer-events: none; transition: all .25s ease;
+    box-shadow: 0 0 0 200vmax #050507, 0 0 0 1px rgba(255,255,255,.04); }
   #calib-box { position: absolute; pointer-events: none; outline: 3px dashed #0ff; display: none; z-index: 5; }
   body.calib #calib-box { display: block; }
 
@@ -195,18 +198,22 @@
   const frame = $('frame'), stage = $('stage'), glow = $('content-glow'), calib = $('calib-box');
 
   // ---------- geometry ----------
-  // Instagram's /embed/ page, at iframe width W: a header of `header` px, then a media box
-  // W wide and boxRatio*W tall, in which the video is drawn with object-fit: contain.
-  // We know the video aspect ratio (ar) and the content band [b0,b1] (fractions of video
-  // height, i.e. where the frame/bars are not) from the DM thumbnail, so we can solve
-  // for the W and offset that put exactly that band full-screen.
+  // Instagram's /embed/ page, at iframe width W: a header of h px, then a media box W wide
+  // and m*W tall (clipped), holding a <video> element v*W tall drawn with object-fit: contain.
+  // h, m and v were measured per video by rendering its embed during the scrape; the video
+  // aspect ratio (ar) and content band [b0,b1] (fraction of frame height that is not a
+  // uniform-colour border) come from its poster frame. Everything except h scales with W,
+  // so we can solve for the W and offset that put exactly the content band full-screen.
   function layout() {
     const v = videos[idx]; if (!v) return;
     const SW = stage.clientWidth, SH = stage.clientHeight;
-    const H = settings.header, R = settings.boxRatio;
+    const H = v.h ?? settings.header;
+    const M = v.m || settings.boxRatio;            // media box height / width
+    const E = v.v || M;                            // video element height / width
     const ar = v.ar || 0.5625;
-    const vidW = Math.min(1, R * ar), vidH = vidW / ar;          // per unit of W
-    const vidX = (1 - vidW) / 2, vidY = (R - vidH) / 2;
+    let dispW, dispH, x0, y0;                      // the drawn frame, per unit of W, relative to media top
+    if (ar > 1 / E) { dispW = 1; dispH = 1 / ar; x0 = 0; y0 = (E - dispH) / 2; }
+    else { dispH = E; dispW = E * ar; x0 = (1 - dispW) / 2; y0 = 0; }
     let b = [0, 1];
     if (settings.auto && v.b) {
       b = v.b.slice();
@@ -214,8 +221,10 @@
       if (b[1] > 0.96) b[1] = 1;
       if (b[1] - b[0] < 0.2) b = [0, 1];   // implausible detection
     }
-    const cw = vidW, ch = (b[1] - b[0]) * vidH;
-    const cx = vidX, cy = vidY + b[0] * vidH;
+    const top0 = Math.max(0, y0 + b[0] * dispH), bot0 = Math.min(M, y0 + b[1] * dispH);  // clip to the media box
+    const cw = dispW, ch = Math.max(0.05, bot0 - top0);
+    const cx = x0, cy = top0;
+    const R = Math.max(M, E);
     const adj = adjust[v.c] || { z: 1, dy: 0 };
     const W = Math.min(SW / cw, SH / ch) * adj.z;
     const left = (SW - cw * W) / 2 - cx * W;
@@ -344,7 +353,7 @@
 
   // ---------- boot ----------
   fetch('videos.json', { cache: 'no-cache' }).then(r => r.json()).then(data => {
-    videos = data.videos || [];
+    videos = (data.videos || []).filter(v => !v.x);   // x: removed from Instagram, skip
     $('total').textContent = videos.length;
     $('index-input').max = videos.length;
     if (!videos.length) { $('empty').style.display = 'flex'; $('empty').textContent = 'אין סרטונים ברשימה'; return; }
