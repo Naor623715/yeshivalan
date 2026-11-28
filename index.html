@@ -91,7 +91,21 @@
   #progress { height: 4px; border-radius: 2px; background: rgba(255,255,255,.12); overflow: hidden; margin-top: 2px; }
   #progress > i { display: block; height: 100%; background: var(--primary); width: 0; transition: width .3s; }
 
-  #topbar { position: fixed; top: 24px; left: 24px; display: flex; gap: 10px; }
+  #topbar { position: fixed; top: 24px; left: 24px; display: flex; gap: 10px; align-items: flex-start; }
+  #updater { position: relative; overflow: hidden; min-width: 150px; padding: 12px 18px; border-radius: 16px; font-weight: 700;
+    display: flex; flex-direction: column; align-items: stretch; gap: 8px; text-align: center; }
+  #updater .bar { height: 6px; border-radius: 3px; background: rgba(255,255,255,.12); overflow: hidden; display: none; }
+  #updater .bar > i { display: block; height: 100%; width: 0; background: var(--primary); transition: width .5s ease;
+    box-shadow: 0 0 12px rgba(225,48,108,.8); }
+  #updater .sub { font-size: .8rem; font-weight: 600; color: var(--muted); display: none; max-width: 260px; }
+  #updater.busy, #updater.done, #updater.err { min-width: 260px; }
+  #updater.busy .bar, #updater.busy .sub, #updater.done .bar, #updater.done .sub, #updater.err .sub { display: block; }
+  #updater.busy { cursor: default; transform: none; }
+  #updater.done { background: rgba(46,160,90,.35); border-color: rgba(90,220,140,.6); }
+  #updater.done .bar > i { background: #4ade80; box-shadow: 0 0 12px rgba(74,222,128,.8); }
+  #updater.err { background: rgba(200,50,50,.3); }
+  body.idle #topbar.keep { opacity: 1; pointer-events: auto; }
+  body.idle #topbar.keep > :not(#updater) { opacity: 0; pointer-events: none; }
 
   #toast { position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%) scale(.9); z-index: 50;
     padding: 18px 28px; border-radius: 20px; font-size: 1.4rem; font-weight: 700; opacity: 0; pointer-events: none;
@@ -137,6 +151,9 @@
     <button class="icon glass" id="btn-settings" title="הגדרות">⚙️</button>
     <button class="icon glass" id="btn-fullscreen" title="מסך מלא">⛶</button>
     <a class="btn glass" id="btn-external" target="_blank" rel="noopener" title="פתח באינסטגרם">↗ אינסטגרם</a>
+    <button class="glass" id="updater" title="מושך סרטונים חדשים וקישורי ניגון מהשיחה באינסטגרם">
+      <span class="lbl">🔄 עדכן</span><span class="bar"><i></i></span><span class="sub"></span>
+    </button>
   </div>
 
   <div id="controls" class="ui glass">
@@ -377,23 +394,66 @@
   }
 
   // ---------- import of direct video links (posted from the Instagram tab) ----------
-  window.addEventListener('message', e => {
-    if (e.origin !== 'https://www.instagram.com' || !e.data || e.data.type !== 'yb-media') return;
-    const map = e.data.map || {};
-    media = { exp: e.data.exp || 0, map: Object.assign({}, media.map, map) };
+  function importMedia(data) {
+    const map = data.map || {};
+    media = { exp: 0, map: Object.assign({}, media.map, map) };
     save('media', media); failed.clear();
-    // new reels found in the chat by the bookmark button: kept in this browser until Claude folds them into videos.json
+    // new reels found in the chat: kept in this browser until Claude folds them into videos.json
     const have = new Set(videos.map(v => v.c));
-    const add = (e.data.extras || []).filter(x => x && x.c && !have.has(x.c));
+    const add = (data.extras || []).filter(x => x && x.c && !have.has(x.c));
     if (add.length) {
       const extras = load('extras', []).filter(x => !add.some(a => a.c === x.c)).concat(add);
       save('extras', extras);
       videos.push(...add);
       $('total').textContent = videos.length; $('index-input').max = videos.length;
     }
-    toast(add.length ? `🎬 ${add.length} סרטונים חדשים · ${Object.keys(map).length} קישורים` : `🎬 נטענו ${Object.keys(map).length} סרטונים לנגן הישיר`);
-    if (e.source) e.source.postMessage({ type: 'yb-media-ok', n: Object.keys(map).length }, e.origin);
-    show(idx);
+    if (mode !== 'native' || !video.currentTime) show(idx);    // don't interrupt a video that is already playing
+    return { n: Object.keys(map).length, added: add.length };
+  }
+  window.addEventListener('message', e => {
+    if (e.origin !== 'https://www.instagram.com' || !e.data || e.data.type !== 'yb-media') return;
+    const r = importMedia(e.data);
+    toast(r.added ? `🎬 ${r.added} סרטונים חדשים · ${r.n} קישורים` : `🎬 נטענו ${r.n} סרטונים לנגן הישיר`);
+    if (e.source) e.source.postMessage({ type: 'yb-media-ok', n: r.n }, e.origin);
+  });
+
+  // ---------- one-click updater (needs the ישיבאלן Chrome extension) ----------
+  let rawList = [], upT;
+  const up = $('updater');
+  const upSet = (cls, lbl, sub, p) => {
+    up.className = 'glass' + (cls ? ' ' + cls : '');
+    up.querySelector('.lbl').textContent = lbl;
+    up.querySelector('.sub').innerHTML = sub || '';
+    if (p !== undefined) up.querySelector('.bar > i').style.width = Math.max(0, Math.min(100, p)) + '%';
+    $('topbar').classList.toggle('keep', cls === 'busy' || cls === 'done');
+  };
+  up.onclick = () => {
+    if (up.classList.contains('busy')) return;
+    clearTimeout(upT);
+    if (document.documentElement.dataset.ybExt !== '1') {
+      upSet('err', '🧩 צריך להתקין תוסף', 'פעם אחת בלבד. <a href="install.html" style="color:#fff;text-decoration:underline">להוראות ההתקנה</a>');
+      upT = setTimeout(() => upSet('', '🔄 עדכן'), 12000);
+      return;
+    }
+    const seed = {};
+    rawList.forEach(v => { seed[v.c] = v.x ? 'x' : v.p ? 'p' : 'v'; });
+    load('extras', []).forEach(v => { if (!seed[v.c]) seed[v.c] = 'v'; });
+    upSet('busy', '⏳ מעדכן…', 'מתחבר לשיחה באינסטגרם…', 1);
+    window.postMessage({ yb: 'start', seed }, location.origin);
+  };
+  window.addEventListener('message', e => {
+    const d = e.data;
+    if (e.source !== window || !d || d.from !== 'yb-ext') return;
+    if (d.yb === 'progress') upSet('busy', `⏳ מעדכן… ${Math.round(d.p)}%`, d.text, d.p);
+    else if (d.yb === 'done') {
+      const r = importMedia(d);
+      upSet('done', '✅ מוכן לצפייה!', (r.added ? `${r.added} סרטונים חדשים · ` : 'אין סרטונים חדשים · ') + `${r.n} קישורים חודשו`, 100);
+      upT = setTimeout(() => upSet('', '🔄 עדכן', '', 0), 15000);
+    } else if (d.yb === 'error') {
+      upSet('err', '⚠️ העדכון נכשל', d.text + ' · לחץ לנסות שוב', 0);
+    } else if (d.yb === 'closed' && up.classList.contains('busy')) {
+      upSet('err', '⚠️ העדכון נקטע', 'לחץ לנסות שוב', 0);
+    }
   });
   if (location.hash === '#import' && window.opener) window.opener.postMessage({ type: 'yb-ready' }, 'https://www.instagram.com');
 
@@ -429,7 +489,7 @@
     $('native-status').innerHTML = (n
       ? `${n} מתוך ${videos.length} מנוגנים ישירות בדף (השאר: חלון אינסטגרם). הקישורים פגים אחרי יום-יומיים.`
       : 'אין קישורים ישירים בתוקף, הסרטונים מנוגנים דרך חלון של אינסטגרם.')
-      + ' לעדכון: כפתור "🔄 עדכן ישיבאלן" בסרגל הסימניות, בתוך השיחה באינסטגרם. <a href="install.html" style="color:#e1306c">התקנת הכפתור</a>';
+      + ' לעדכון: כפתור "🔄 עדכן" בפינה השמאלית העליונה. <a href="install.html" style="color:#e1306c">התקנת התוסף</a>';
     $('settings').classList.add('open');
   };
   $('btn-settings').onclick = openSettings;
@@ -453,6 +513,7 @@
 
   // ---------- boot ----------
   fetch('videos.json', { cache: 'no-cache' }).then(r => r.json()).then(data => {
+    rawList = data.videos || [];
     videos = (data.videos || []).filter(v => !v.x);   // x: removed from Instagram
     const have = new Set((data.videos || []).map(v => v.c));
     const extras = load('extras', []).filter(x => !have.has(x.c));
