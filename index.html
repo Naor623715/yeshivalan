@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ישיבאלן 4.0</title>
+<style>
+  :root {
+    --primary: #e1306c;
+    --glow: rgba(225, 48, 108, 0.35);
+    --glass: rgba(22, 22, 28, 0.82);
+    --border: rgba(255, 255, 255, 0.12);
+    --text: #fff;
+    --muted: rgba(255, 255, 255, 0.6);
+    --ok: #25d366;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #000; color: var(--text);
+    font-family: 'Segoe UI', 'Heebo', Arial, sans-serif; overflow: hidden; }
+
+  .wallpaper { position: fixed; inset: 0; z-index: 0; opacity: .6;
+    background: radial-gradient(circle at center, #1a1a1a 0%, #000 100%); }
+  .wallpaper::after { content: ""; position: absolute; inset: 0;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='250' height='150' viewBox='0 0 250 150'%3E%3Ctext x='50%25' y='50%25' font-family='Impact, Arial Black, sans-serif' font-weight='bold' font-size='45' fill='rgba(255,255,255,0.07)' text-anchor='middle' dominant-baseline='middle' transform='rotate(-20 125 75)'%3E%D7%99%D7%A9%D7%99%D7%91%D7%90%D7%9C%D7%9F%3C/text%3E%3C/svg%3E"); }
+
+  /* The stage is the whole screen; the iframe is sized/positioned so that only
+     the detected content rectangle lands on screen. */
+  #stage { position: fixed; inset: 0; z-index: 1; overflow: hidden; }
+  #frame { position: absolute; border: 0; background: #000;
+    transition: left .25s ease, top .25s ease, width .25s ease, height .25s ease; }
+  #content-glow { position: absolute; pointer-events: none; box-shadow: 0 0 120px var(--glow); transition: all .25s ease; }
+  #calib-box { position: absolute; pointer-events: none; outline: 3px dashed #0ff; display: none; z-index: 5; }
+  body.calib #calib-box { display: block; }
+
+  /* ---------- floating UI ---------- */
+  .glass { background: var(--glass); border: 1px solid var(--border);
+    backdrop-filter: blur(18px) saturate(170%); -webkit-backdrop-filter: blur(18px) saturate(170%);
+    box-shadow: 0 20px 40px rgba(0,0,0,.55); }
+  .ui { transition: opacity .4s ease, transform .4s cubic-bezier(.22,.61,.36,1); z-index: 10; }
+  body.idle .ui { opacity: 0; pointer-events: none; }
+  body.idle #controls { transform: translateX(-50%) translateY(24px); }
+
+  #controls { position: fixed; bottom: 28px; left: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-radius: 26px; }
+  .sep { width: 1px; align-self: stretch; background: var(--border); margin: 0 4px; }
+
+  button, .btn { font: inherit; color: var(--text); background: rgba(255,255,255,.08);
+    border: 1px solid var(--border); border-radius: 16px; padding: 12px 18px; cursor: pointer;
+    font-size: 1.05rem; line-height: 1; display: inline-flex; align-items: center; gap: 8px;
+    text-decoration: none; transition: background .15s, transform .15s, border-color .15s; white-space: nowrap; }
+  button:hover, .btn:hover { background: rgba(255,255,255,.2); border-color: rgba(255,255,255,.4); transform: translateY(-2px); }
+  button:active { transform: scale(.97); }
+  button.big { font-size: 1.5rem; padding: 12px 22px; }
+  button.on { background: var(--primary); border-color: var(--primary); }
+  button.share { background: rgba(37, 211, 102, .16); border-color: rgba(37, 211, 102, .45); }
+  button.share:hover { background: rgba(37, 211, 102, .35); }
+  button.share.sent { background: var(--ok); color: #003d1a; }
+  button.icon { padding: 12px 14px; }
+
+  #counter { display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: 1.15rem; }
+  #index-input { width: 72px; background: rgba(0,0,0,.4); border: 1px solid var(--border); color: var(--primary);
+    font: inherit; font-weight: 700; text-align: center; border-radius: 12px; padding: 8px; outline: none; }
+  #index-input:focus { border-color: var(--primary); box-shadow: 0 0 15px var(--glow); }
+  input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+
+  #zoom-group { display: flex; align-items: center; gap: 6px; }
+  #zoom-label { min-width: 52px; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+  #info { position: fixed; top: 24px; right: 24px; padding: 12px 18px; border-radius: 18px;
+    display: flex; flex-direction: column; gap: 4px; min-width: 180px; }
+  #sender { font-size: 1.25rem; font-weight: 700; }
+  #sender .who-a { color: #7cc4ff; } #sender .who-n { color: #ffb36b; }
+  #meta { color: var(--muted); font-size: .95rem; }
+  #progress { height: 4px; border-radius: 2px; background: rgba(255,255,255,.12); overflow: hidden; margin-top: 4px; }
+  #progress > i { display: block; height: 100%; background: var(--primary); width: 0; transition: width .3s; }
+
+  #topbar { position: fixed; top: 24px; left: 24px; display: flex; gap: 10px; }
+
+  #toast { position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%) scale(.9); z-index: 50;
+    padding: 18px 28px; border-radius: 20px; font-size: 1.4rem; font-weight: 700; opacity: 0; pointer-events: none;
+    transition: all .25s ease; }
+  #toast.show { opacity: 1; transform: translate(-50%,-50%) scale(1); }
+
+  /* settings */
+  #settings { position: fixed; inset: 0; z-index: 60; display: none; align-items: center; justify-content: center;
+    background: rgba(0,0,0,.55); }
+  #settings.open { display: flex; }
+  #settings .panel { width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 40px); overflow: auto; padding: 24px; border-radius: 24px; }
+  #settings h2 { margin: 0 0 16px; }
+  #settings label { display: block; margin: 14px 0 6px; color: var(--muted); }
+  #settings input[type=text], #settings input[type=number], #settings select {
+    width: 100%; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border);
+    background: rgba(0,0,0,.4); color: #fff; font: inherit; direction: ltr; }
+  #settings .row { display: flex; gap: 10px; margin-top: 20px; flex-wrap: wrap; }
+  #settings .hint { color: var(--muted); font-size: .85rem; margin-top: 4px; }
+
+  #empty { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; z-index: 2; font-size: 1.6rem; }
+</style>
+</head>
+<body>
+  <div class="wallpaper"></div>
+
+  <div id="stage">
+    <div id="content-glow"></div>
+    <iframe id="frame" allow="autoplay; encrypted-media; fullscreen" allowfullscreen scrolling="no"></iframe>
+    <div id="calib-box"></div>
+  </div>
+  <div id="empty">טוען רשימה…</div>
+
+  <div id="info" class="ui glass">
+    <div id="sender"></div>
+    <div id="meta"></div>
+    <div id="progress"><i></i></div>
+  </div>
+
+  <div id="topbar" class="ui">
+    <button class="icon glass" id="btn-settings" title="הגדרות">⚙️</button>
+    <button class="icon glass" id="btn-fullscreen" title="מסך מלא">⛶</button>
+    <a class="btn glass" id="btn-external" target="_blank" rel="noopener" title="פתח באינסטגרם">↗ אינסטגרם</a>
+  </div>
+
+  <div id="controls" class="ui glass">
+    <button class="big" id="btn-prev" title="הקודם">⏮</button>
+    <div id="counter">
+      <input type="number" id="index-input" min="1" value="1">
+      <span style="opacity:.6">/</span><span id="total">0</span>
+    </div>
+    <button class="big" id="btn-next" title="הבא">⏭</button>
+    <button id="btn-next-unwatched" title="קפוץ לסרטון הבא שלא נצפה">⏩ חדש הבא</button>
+
+    <div class="sep"></div>
+
+    <button id="btn-fit" title="התאמה אוטומטית למסך">🪄 אוטומטי</button>
+    <div id="zoom-group">
+      <button class="icon" id="btn-zoom-out" title="הקטן">−</button>
+      <span id="zoom-label">100%</span>
+      <button class="icon" id="btn-zoom-in" title="הגדל">+</button>
+      <button class="icon" id="btn-up" title="הזז למעלה">▲</button>
+      <button class="icon" id="btn-down" title="הזז למטה">▼</button>
+      <button class="icon" id="btn-reset" title="איפוס התאמה לסרטון הזה">↺</button>
+    </div>
+
+    <div class="sep"></div>
+
+    <button class="share" id="btn-share-a">📤 שלח לאלן</button>
+    <button class="share" id="btn-share-n">📤 שלח לנאור</button>
+  </div>
+
+  <div id="toast" class="glass"></div>
+
+  <div id="settings">
+    <div class="panel glass">
+      <h2>⚙️ הגדרות</h2>
+
+      <label>מספר וואטסאפ של אלן (פורמט בינלאומי, למשל 972501234567)</label>
+      <input type="text" id="set-phone-a" inputmode="numeric" placeholder="972…">
+      <label>מספר וואטסאפ של נאור</label>
+      <input type="text" id="set-phone-n" inputmode="numeric" placeholder="972…">
+      <div class="hint">נשמר רק בדפדפן הזה. בלי מספר, וואטסאפ ייפתח עם בחירת איש קשר.</div>
+
+      <label>איך לפתוח וואטסאפ</label>
+      <select id="set-wa-mode">
+        <option value="app">אפליקציית וואטסאפ במחשב</option>
+        <option value="web">WhatsApp Web בדפדפן</option>
+      </select>
+
+      <label>כיול: גובה הכותרת של אינסטגרם בתוך הנגן (פיקסלים)</label>
+      <input type="number" id="set-header" step="1">
+      <label>כיול: יחס תיבת המדיה של אינסטגרם (גובה/רוחב)</label>
+      <input type="number" id="set-boxratio" step="0.01">
+
+      <div class="row">
+        <button id="btn-calib">🔲 הצג מסגרת זיהוי</button>
+        <button id="btn-reset-watched">🧹 אפס "נצפה"</button>
+        <button id="btn-close-settings" class="on">שמור וסגור</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  // ---------- storage (wrapped: may be unavailable) ----------
+  const NS = 'yb4_';
+  const load = (k, d) => { try { const v = localStorage.getItem(NS + k); return v === null ? d : JSON.parse(v); } catch { return d; } };
+  const save = (k, v) => { try { localStorage.setItem(NS + k, JSON.stringify(v)); } catch {} };
+
+  const NAMES = { a: 'אלן', n: 'נאור' };
+  const settings = Object.assign({ phoneA: '', phoneN: '', waMode: 'app', header: 54, boxRatio: 1.25, auto: true }, load('settings', {}));
+  const watched = new Set(load('watched', []));
+  const shared = load('shared', {});        // code -> ['a','n']
+  const adjust = load('adjust', {});        // code -> {z, dy}
+  let videos = [], idx = 0;
+
+  const $ = id => document.getElementById(id);
+  const frame = $('frame'), stage = $('stage'), glow = $('content-glow'), calib = $('calib-box');
+
+  // ---------- geometry ----------
+  // Instagram's /embed/ page, at iframe width W: a header of `header` px, then a media box
+  // W wide and boxRatio*W tall, in which the video is drawn with object-fit: contain.
+  // We know the video aspect ratio (ar) and the content band [b0,b1] (fractions of video
+  // height, i.e. where the frame/bars are not) from the DM thumbnail, so we can solve
+  // for the W and offset that put exactly that band full-screen.
+  function layout() {
+    const v = videos[idx]; if (!v) return;
+    const SW = stage.clientWidth, SH = stage.clientHeight;
+    const H = settings.header, R = settings.boxRatio;
+    const ar = v.ar || 0.5625;
+    const vidW = Math.min(1, R * ar), vidH = vidW / ar;          // per unit of W
+    const vidX = (1 - vidW) / 2, vidY = (R - vidH) / 2;
+    let b = [0, 1];
+    if (settings.auto && v.b) {
+      b = v.b.slice();
+      if (b[0] < 0.04) b[0] = 0;          // ignore slivers
+      if (b[1] > 0.96) b[1] = 1;
+      if (b[1] - b[0] < 0.2) b = [0, 1];   // implausible detection
+    }
+    const cw = vidW, ch = (b[1] - b[0]) * vidH;
+    const cx = vidX, cy = vidY + b[0] * vidH;
+    const adj = adjust[v.c] || { z: 1, dy: 0 };
+    const W = Math.min(SW / cw, SH / ch) * adj.z;
+    const left = (SW - cw * W) / 2 - cx * W;
+    const top = (SH - ch * W) / 2 - (H + cy * W) + adj.dy * SH;
+    Object.assign(frame.style, { width: W + 'px', height: (H + R * W + 320) + 'px', left: left + 'px', top: top + 'px' });
+    const box = { left: left + cx * W, top: top + H + cy * W, width: cw * W, height: ch * W };
+    for (const el of [glow, calib]) Object.assign(el.style, { left: box.left + 'px', top: box.top + 'px', width: box.width + 'px', height: box.height + 'px' });
+    $('zoom-label').textContent = Math.round(adj.z * 100) + '%';
+  }
+
+  // ---------- playback ----------
+  function show(i) {
+    if (!videos.length) return;
+    const prev = videos[idx];
+    if (prev && i !== idx) markWatched(prev.c);
+    idx = (i + videos.length) % videos.length;
+    const v = videos[idx];
+    frame.src = `https://www.instagram.com/reel/${v.c}/embed/?autoplay=1`;
+    $('btn-external').href = `https://www.instagram.com/reel/${v.c}/`;
+    $('index-input').value = idx + 1;
+    save('index', idx);
+    layout();
+    renderInfo();
+  }
+  function markWatched(code) { watched.add(code); save('watched', [...watched]); }
+
+  function renderInfo() {
+    const v = videos[idx];
+    $('sender').innerHTML = v.f ? `נשלח ע״י <span class="who-${v.f}">${NAMES[v.f]}</span>` : 'מהארכיון';
+    const seen = watched.has(v.c) ? '✓ נצפה' : '● חדש';
+    const kind = v.b && v.b[1] - v.b[0] < 0.8 ? ' · 🎬 מסגרת זוהתה' : '';
+    $('meta').textContent = `${seen}${kind}`;
+    const done = videos.filter(x => watched.has(x.c)).length;
+    $('progress').firstElementChild.style.width = (done / videos.length * 100) + '%';
+    $('progress').title = `נצפו ${done} מתוך ${videos.length}`;
+    $('btn-fit').classList.toggle('on', settings.auto);
+    const s = shared[v.c] || [];
+    $('btn-share-a').classList.toggle('sent', s.includes('a'));
+    $('btn-share-n').classList.toggle('sent', s.includes('n'));
+  }
+
+  function nextUnwatched() {
+    for (let k = 1; k <= videos.length; k++) {
+      const j = (idx + k) % videos.length;
+      if (!watched.has(videos[j].c)) return show(j);
+    }
+    toast('ראיתם הכל 🎉');
+  }
+
+  // ---------- adjustments ----------
+  function tweak(dz, ddy) {
+    const v = videos[idx]; const a = adjust[v.c] || { z: 1, dy: 0 };
+    a.z = Math.min(4, Math.max(0.3, +(a.z + dz).toFixed(2)));
+    a.dy = +(a.dy + ddy).toFixed(3);
+    adjust[v.c] = a; save('adjust', adjust); layout();
+  }
+  function resetAdjust() { delete adjust[videos[idx].c]; save('adjust', adjust); layout(); }
+
+  // ---------- share ----------
+  function share(who) {
+    const v = videos[idx];
+    const url = `https://www.instagram.com/reel/${v.c}/`;
+    const phone = (who === 'a' ? settings.phoneA : settings.phoneN).replace(/\D/g, '');
+    const text = encodeURIComponent(url);
+    const href = settings.waMode === 'app'
+      ? `whatsapp://send?${phone ? 'phone=' + phone + '&' : ''}text=${text}`
+      : `https://wa.me/${phone}?text=${text}`;
+    window.open(href, '_blank');
+    const s = shared[v.c] || []; if (!s.includes(who)) s.push(who);
+    shared[v.c] = s; save('shared', shared);
+    renderInfo();
+    toast(`📤 נפתח וואטסאפ ל${NAMES[who]}, לחץ שלח`);
+  }
+
+  // ---------- misc ui ----------
+  let toastT;
+  function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 1800); }
+
+  let idleT;
+  function wake() { document.body.classList.remove('idle'); clearTimeout(idleT); idleT = setTimeout(() => { if (!$('settings').classList.contains('open')) document.body.classList.add('idle'); }, 3000); }
+  document.addEventListener('mousemove', wake); document.addEventListener('mousedown', wake);
+
+  $('btn-prev').onclick = () => show(idx - 1);
+  $('btn-next').onclick = () => show(idx + 1);
+  $('btn-next-unwatched').onclick = nextUnwatched;
+  $('btn-fit').onclick = () => { settings.auto = !settings.auto; save('settings', settings); layout(); renderInfo(); toast(settings.auto ? '🪄 התאמה אוטומטית' : 'תצוגה מקורית'); };
+  $('btn-zoom-in').onclick = () => tweak(+0.05, 0);
+  $('btn-zoom-out').onclick = () => tweak(-0.05, 0);
+  $('btn-up').onclick = () => tweak(0, -0.02);
+  $('btn-down').onclick = () => tweak(0, +0.02);
+  $('btn-reset').onclick = resetAdjust;
+  $('btn-share-a').onclick = () => share('a');
+  $('btn-share-n').onclick = () => share('n');
+  $('btn-fullscreen').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {});
+  $('index-input').addEventListener('change', e => { const n = parseInt(e.target.value, 10); if (n >= 1 && n <= videos.length) show(n - 1); else e.target.value = idx + 1; e.target.blur(); });
+  stage.addEventListener('wheel', e => { e.preventDefault(); tweak(e.deltaY < 0 ? 0.05 : -0.05, 0); }, { passive: false });
+
+  // settings
+  const openSettings = () => {
+    $('set-phone-a').value = settings.phoneA; $('set-phone-n').value = settings.phoneN;
+    $('set-wa-mode').value = settings.waMode; $('set-header').value = settings.header; $('set-boxratio').value = settings.boxRatio;
+    $('settings').classList.add('open');
+  };
+  $('btn-settings').onclick = openSettings;
+  $('btn-close-settings').onclick = () => {
+    settings.phoneA = $('set-phone-a').value.trim(); settings.phoneN = $('set-phone-n').value.trim();
+    settings.waMode = $('set-wa-mode').value;
+    settings.header = parseFloat($('set-header').value) || 54; settings.boxRatio = parseFloat($('set-boxratio').value) || 1.25;
+    save('settings', settings); $('settings').classList.remove('open'); layout();
+  };
+  for (const id of ['set-header', 'set-boxratio']) $(id).addEventListener('input', () => {
+    settings.header = parseFloat($('set-header').value) || 54; settings.boxRatio = parseFloat($('set-boxratio').value) || 1.25; layout();
+  });
+  $('btn-calib').onclick = () => document.body.classList.toggle('calib');
+  $('btn-reset-watched').onclick = () => { if (confirm('לאפס את כל הסימונים של "נצפה"?')) { watched.clear(); save('watched', []); renderInfo(); } };
+  $('settings').addEventListener('click', e => { if (e.target.id === 'settings') $('btn-close-settings').click(); });
+
+  // keyboard (optional; RTL: left = next)
+  document.addEventListener('keydown', e => {
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+    if (e.key === 'ArrowLeft') show(idx + 1);
+    if (e.key === 'ArrowRight') show(idx - 1);
+  });
+  window.addEventListener('resize', layout);
+  document.addEventListener('fullscreenchange', () => setTimeout(layout, 100));
+
+  // ---------- boot ----------
+  fetch('videos.json', { cache: 'no-cache' }).then(r => r.json()).then(data => {
+    videos = data.videos || [];
+    $('total').textContent = videos.length;
+    $('index-input').max = videos.length;
+    if (!videos.length) { $('empty').style.display = 'flex'; $('empty').textContent = 'אין סרטונים ברשימה'; return; }
+    let start = load('index', null);
+    if (start === null || start >= videos.length) {
+      start = videos.findIndex(v => !watched.has(v.c)); if (start < 0) start = 0;
+    }
+    show(start); wake();
+  }).catch(() => { $('empty').style.display = 'flex'; $('empty').textContent = 'שגיאה בטעינת הרשימה'; });
+})();
+</script>
+</body>
+</html>
