@@ -1,5 +1,7 @@
-// Background worker: finds (or quietly opens, in the background) the DM tab with Alan, runs the scanner there,
-// streams progress back to the player and hands it the result. Nothing is ever sent in the chat.
+// Background worker: finds (or quietly opens, in the background) the DM tab with Alan and drives the update
+// from here in short steps. Timing lives in this worker on purpose: Chrome throttles timers inside background
+// tabs (down to once a minute), so the Instagram tab only runs quick one-shot steps without sleeping.
+// Nothing is ever sent in the chat.
 const THREAD = 'https://www.instagram.com/direct/t/120381989351398/';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -21,48 +23,87 @@ function waitComplete(tabId) {
   });
 }
 
-let busy = false;
+let busySince = 0;
 async function run(port, seed) {
-  if (busy) return send(port, { yb: 'error', text: 'עדכון כבר רץ' });
-  busy = true;
+  if (busySince && Date.now() - busySince < 10 * 60000) return send(port, { yb: 'error', text: 'עדכון כבר רץ' });
+  busySince = Date.now();
   let tab, created = false;
-  const onMsg = (msg, sender) => { if (tab && sender.tab && sender.tab.id === tab.id && msg.yb === 'progress') send(port, msg); };
+  const say = (p, text) => send(port, { yb: 'progress', p, text });
   try {
-    send(port, { yb: 'progress', p: 1, text: 'מתחבר לשיחה באינסטגרם…' });
+    say(1, 'מתחבר לשיחה באינסטגרם…');
     [tab] = await chrome.tabs.query({ url: THREAD + '*' });
     if (!tab) {
       tab = await chrome.tabs.create({ url: THREAD, active: false, index: 9999 });
       created = true;
       await waitComplete(tab.id);
-      await sleep(6000);                      // let the chat render
     }
+    const exec = async (func, args = []) => {
+      const [r] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func, args });
+      return r && r.result;
+    };
     const { known = {} } = await chrome.storage.local.get('known');
-    chrome.runtime.onMessage.addListener(onMsg);
-    const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: scanner, args: [Object.assign({}, seed, known)] });
-    const r = res && res.result;
-    if (!r) throw new Error('לא התקבלה תשובה מאינסטגרם');
-    if (r.error) throw new Error(r.error);
-    await chrome.storage.local.set({ known: r.known });
-    send(port, { yb: 'done', map: r.map, extras: r.extras });
+    const all = Object.assign({}, seed, known);
+
+    // ---- 1. new reels: scroll back until enough known videos were seen ----
+    let st = null;
+    for (let t = 0; t < 25; t++) {               // wait for the chat to render
+      st = await exec(stepSetup, [all]);
+      if (st && (st.ok || st.error)) break;
+      await sleep(1000);
+    }
+    if (!st || st.error) throw new Error(st && st.error || 'השיחה באינסטגרם לא נטענה');
+    if (!st.ok) throw new Error('השיחה באינסטגרם לא נטענה');
+    await sleep(1200);
+    let lastTop = null, lastH = null, stall = 0, s = { hits: 0, fresh: 0 };
+    for (let i = 0; i < 400 && s.hits < 25 && stall < 12 && s.fresh < 1000; i++) {
+      s = await exec(stepScroll);
+      say(Math.min(18, 2 + s.hits * 0.64), `סורק את השיחה… ${s.fresh} חדשים`);
+      await sleep(900);
+      if (s.top === lastTop && s.h === lastH) stall++; else stall = 0;
+      lastTop = s.top; lastH = s.h;
+    }
+    say(19, 'מנתח את הסרטונים החדשים…');
+    const { extras, todo } = await exec(stepFinishScan);
+
+    // ---- 2. fresh direct links, in small parallel batches ----
+    const map = {}, learned = {};
+    let done = 0, authFail = 0;
+    const q = [...todo];
+    while (q.length) {
+      const batch = q.splice(0, 6);
+      const res = await exec(stepFetch, [batch]);
+      let slow = false;
+      for (const [c, r] of Object.entries(res || {})) {
+        if (r.s === 429) { q.push(c); slow = true; continue; }
+        done++;
+        if (r.s === 401 || r.s === 403) authFail++;
+        else if (r.t) learned[c] = r.t;
+        if (r.m) map[c] = r.m;
+      }
+      if (authFail > 20 && authFail > done / 2) throw new Error('אינסטגרם לא מאשרת גישה, צריך להתחבר מחדש באינסטגרם');
+      say(20 + 80 * done / Math.max(1, todo.length), slow ? 'אינסטגרם ביקשה להאט, ממתין…' : `מחדש קישורים… ${done}/${todo.length}`);
+      await sleep(slow ? 15000 : 400);
+    }
+    await chrome.storage.local.set({ known: Object.assign(all, learned) });
+    send(port, { yb: 'done', map, extras });
   } finally {
-    chrome.runtime.onMessage.removeListener(onMsg);
     if (created && tab) chrome.tabs.remove(tab.id).catch(() => {});
-    busy = false;
+    busySince = 0;
   }
 }
 
-// ---------- runs inside the Instagram DM tab ----------
-async function scanner(KNOWN) {
-  const say = (p, text) => { try { chrome.runtime.sendMessage({ yb: 'progress', p, text }); } catch (e) {} };
-  const sleep = ms => new Promise(r => setTimeout(r, ms));
+// ================= steps, each runs inside the Instagram DM tab (extension's isolated world) =================
+function stepSetup(KNOWN) {
   if (!location.pathname.startsWith('/direct/t/')) return { error: 'צריך להיות מחובר לאינסטגרם בכרום' };
-  const known = new Map(Object.entries(KNOWN));
+  const scroller = [...document.querySelectorAll('div')]
+    .filter(d => /(auto|scroll)/.test(getComputedStyle(d).overflowY) && d.scrollHeight > d.clientHeight + 100 && d.clientWidth > innerWidth * 0.35)
+    .sort((p, q) => q.scrollHeight - p.scrollHeight)[0];
+  if (!scroller) return { ok: false };
   const alpha = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
-  const toCode = n => { let id = BigInt(n), s = ''; while (id > 0n) { s = alpha[Number(id % 64n)] + s; id /= 64n; } return s; };
-  const toId = c => { let n = 0n; for (const ch of c) n = n * 64n + BigInt(alpha.indexOf(ch)); return n.toString(); };
-
+  const Y = window.__yb = { scroller, known: new Map(Object.entries(KNOWN)), fresh: new Map(), hits: new Set(), pending: [] };
+  Y.toCode = n => { let id = BigInt(n), s = ''; while (id > 0n) { s = alpha[Number(id % 64n)] + s; id /= 64n; } return s; };
   // rows of uniform colour at top/bottom of the thumbnail = border around the content
-  async function band(src) {
+  Y.band = async src => {
     const b = await createImageBitmap(await (await fetch(src)).blob());
     const W = b.width, H = b.height, c = new OffscreenCanvas(W, H), x = c.getContext('2d');
     x.drawImage(b, 0, 0);
@@ -76,76 +117,57 @@ async function scanner(KNOWN) {
     let a = 0; while (a < N && flat(a) && Math.abs(rows[a][0] - rows[0][0]) < 30) a++;
     let e = N - 1; while (e > a && flat(e) && Math.abs(rows[e][0] - rows[N - 1][0]) < 30) e--;
     return { ar: +(W / H).toFixed(4), b: [+(a / N).toFixed(2), +((e + 1) / N).toFixed(2)] };
-  }
-
-  // wait for the chat list to exist
-  let scroller;
-  for (let t = 0; t < 20 && !scroller; t++) {
-    scroller = [...document.querySelectorAll('div')]
-      .filter(d => /(auto|scroll)/.test(getComputedStyle(d).overflowY) && d.scrollHeight > d.clientHeight + 100 && d.clientWidth > innerWidth * 0.35)
-      .sort((p, q) => q.scrollHeight - p.scrollHeight)[0];
-    if (!scroller) await sleep(1000);
-  }
-
-  // ---- 1. new reels (scroll back until we meet videos we already know) ----
-  const fresh = new Map(), hits = new Set(), pending = [];
-  const scan = () => document.querySelectorAll('img').forEach(img => {
+  };
+  Y.scan = () => document.querySelectorAll('img').forEach(img => {
     if (!img.src.includes('ig_cache_key=') || img.height <= 100) return;
     let m; try { m = atob(new URLSearchParams(img.src.split('?')[1]).get('ig_cache_key').split('.')[0]).match(/\d+/); } catch (e) { return; }
     if (!m) return;
-    const c = toCode(m[0]);
-    if (known.has(c)) { hits.add(c); return; }
-    if (fresh.has(c)) return;
+    const c = Y.toCode(m[0]);
+    if (Y.known.has(c)) { Y.hits.add(c); return; }
+    if (Y.fresh.has(c)) return;
     const g = img.closest('[role="group"]');
     const it = { c, f: g && g.querySelector('a[aria-label^="Open the profile page of"]') ? 'a' : 'n' };
-    fresh.set(c, it);
-    pending.push(band(img.src).then(r => Object.assign(it, r)).catch(() => {}));
+    Y.fresh.set(c, it);
+    Y.pending.push(Y.band(img.src).then(r => Object.assign(it, r)).catch(() => {}));
   });
-  if (scroller) {
-    scroller.scrollTop = 0; await sleep(1200);
-    let last = null, stall = 0;
-    while (hits.size < 25 && stall < 15 && fresh.size < 1000) {
-      scan();
-      say(Math.min(18, 2 + hits.size * 0.6), `סורק את השיחה… ${fresh.size} חדשים`);
-      scroller.scrollBy(0, -900); await sleep(900);
-      if (scroller.scrollTop === last) stall++; else stall = 0;
-      last = scroller.scrollTop;
-    }
-    scan(); await Promise.all(pending);
-    scroller.scrollTop = 0;
-  }
-  const extras = [...fresh.values()].reverse();     // oldest first, like the playlist
+  scroller.scrollTop = 0;
+  return { ok: true };
+}
 
-  // ---- 2. fresh direct video links ----
+function stepScroll() {
+  const Y = window.__yb;
+  Y.scan();
+  Y.scroller.scrollBy(0, -900);
+  return { hits: Y.hits.size, fresh: Y.fresh.size, top: Y.scroller.scrollTop, h: Y.scroller.scrollHeight };
+}
+
+async function stepFinishScan() {
+  const Y = window.__yb;
+  Y.scan();
+  await Promise.all(Y.pending);
+  Y.scroller.scrollTop = 0;
+  const extras = [...Y.fresh.values()].reverse();     // oldest first, like the playlist
+  const todo = [...extras.map(e => e.c), ...[...Y.known].filter(([, t]) => t === 'v' || t === '?').map(([c]) => c)];
+  return { extras, todo };
+}
+
+async function stepFetch(codes) {
+  const alpha = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  const toId = c => { let n = 0n; for (const ch of c) n = n * 64n + BigInt(alpha.indexOf(ch)); return n.toString(); };
   const H = { 'X-IG-App-ID': '936619743392459', 'X-Requested-With': 'XMLHttpRequest' };
-  const todo = [...extras.map(e => e.c), ...[...known].filter(([, t]) => t === 'v' || t === '?').map(([c]) => c)];
-  const map = {}; let done = 0, authFail = 0;
-  const q = [...todo];
-  const worker = async () => {
-    while (q.length) {
-      const c = q.shift();
-      try {
-        const r = await fetch(`/api/v1/media/${toId(c)}/info/`, { headers: H, credentials: 'include' });
-        if (r.status === 429) { q.push(c); say(20 + 80 * done / todo.length, 'אינסטגרם ביקשה להאט, ממתין…'); await sleep(15000); continue; }
-        if (r.status === 401 || r.status === 403) authFail++;
-        else if (r.status === 404 || r.status === 400) known.set(c, 'x');
-        else {
-          const it = (await r.json()).items?.[0];
-          const src = it?.media_type === 8 ? ((it.carousel_media || []).find(x => x.video_versions) || it) : it;
-          const vv = src?.video_versions?.[0];
-          if (vv) {
-            map[c] = { u: vv.url, w: src.original_width || vv.width, h: src.original_height || vv.height,
-                       e: parseInt(new URL(vv.url).searchParams.get('oe'), 16) || 0 };
-            known.set(c, 'v');
-          } else if (it) known.set(c, 'p');
-        }
-      } catch (e) {}
-      done++;
-      say(20 + 80 * done / todo.length, `מחדש קישורים… ${done}/${todo.length}`);
-      await sleep(250);
-    }
-  };
-  await Promise.all([worker(), worker(), worker()]);
-  if (authFail > todo.length / 2) return { error: 'אינסטגרם לא מאשרת גישה, צריך להתחבר מחדש באינסטגרם' };
-  return { map, extras, known: Object.fromEntries(known) };
+  const out = {};
+  await Promise.all(codes.map(async c => {
+    try {
+      const r = await fetch(`/api/v1/media/${toId(c)}/info/`, { headers: H, credentials: 'include' });
+      if (r.status === 429 || r.status === 401 || r.status === 403) { out[c] = { s: r.status }; return; }
+      if (r.status === 404 || r.status === 400) { out[c] = { s: r.status, t: 'x' }; return; }
+      const it = (await r.json()).items?.[0];
+      const src = it?.media_type === 8 ? ((it.carousel_media || []).find(x => x.video_versions) || it) : it;
+      const vv = src?.video_versions?.[0];
+      if (vv) out[c] = { s: 200, t: 'v', m: { u: vv.url, w: src.original_width || vv.width, h: src.original_height || vv.height,
+                                               e: parseInt(new URL(vv.url).searchParams.get('oe'), 16) || 0 } };
+      else out[c] = { s: 200, t: it ? 'p' : undefined };
+    } catch (e) { out[c] = { s: 0 }; }
+  }));
+  return out;
 }
