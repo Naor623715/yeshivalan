@@ -382,7 +382,16 @@
     const map = e.data.map || {};
     media = { exp: e.data.exp || 0, map: Object.assign({}, media.map, map) };
     save('media', media); failed.clear();
-    toast(`🎬 נטענו ${Object.keys(map).length} סרטונים לנגן הישיר`);
+    // new reels found in the chat by the bookmark button: kept in this browser until Claude folds them into videos.json
+    const have = new Set(videos.map(v => v.c));
+    const add = (e.data.extras || []).filter(x => x && x.c && !have.has(x.c));
+    if (add.length) {
+      const extras = load('extras', []).filter(x => !add.some(a => a.c === x.c)).concat(add);
+      save('extras', extras);
+      videos.push(...add);
+      $('total').textContent = videos.length; $('index-input').max = videos.length;
+    }
+    toast(add.length ? `🎬 ${add.length} סרטונים חדשים · ${Object.keys(map).length} קישורים` : `🎬 נטענו ${Object.keys(map).length} סרטונים לנגן הישיר`);
     if (e.source) e.source.postMessage({ type: 'yb-media-ok', n: Object.keys(map).length }, e.origin);
     show(idx);
   });
@@ -417,9 +426,10 @@
     $('set-phone-a').value = settings.phoneA; $('set-phone-n').value = settings.phoneN;
     $('set-wa-mode').value = settings.waMode; $('set-autonext').checked = settings.autoNext;
     const n = validCount();
-    $('native-status').textContent = n
-      ? `${n} מתוך ${videos.length} מנוגנים ישירות בדף (השאר: חלון אינסטגרם). הקישורים פגים אחרי כמה ימים, ואז מבקשים מ-Claude "עדכן".`
-      : 'אין קישורים ישירים בתוקף, הסרטונים מנוגנים דרך חלון של אינסטגרם. לבקש מ-Claude "עדכן".';
+    $('native-status').innerHTML = (n
+      ? `${n} מתוך ${videos.length} מנוגנים ישירות בדף (השאר: חלון אינסטגרם). הקישורים פגים אחרי יום-יומיים.`
+      : 'אין קישורים ישירים בתוקף, הסרטונים מנוגנים דרך חלון של אינסטגרם.')
+      + ' לעדכון: כפתור "🔄 עדכן ישיבאלן" בסרגל הסימניות, בתוך השיחה באינסטגרם. <a href="install.html" style="color:#e1306c">התקנת הכפתור</a>';
     $('settings').classList.add('open');
   };
   $('btn-settings').onclick = openSettings;
@@ -444,6 +454,10 @@
   // ---------- boot ----------
   fetch('videos.json', { cache: 'no-cache' }).then(r => r.json()).then(data => {
     videos = (data.videos || []).filter(v => !v.x);   // x: removed from Instagram
+    const have = new Set((data.videos || []).map(v => v.c));
+    const extras = load('extras', []).filter(x => !have.has(x.c));
+    save('extras', extras);                            // drop ones that are now in videos.json
+    videos.push(...extras);
     $('total').textContent = videos.length;
     $('index-input').max = videos.length;
     if (!videos.length) { $('empty').style.display = 'flex'; $('empty').textContent = 'אין סרטונים ברשימה'; return; }

@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>כפתור עדכון ישיבאלן</title>
+<style>
+  :root { --primary: #e1306c; --glass: rgba(28,28,35,.85); --border: rgba(255,255,255,.12); --muted: rgba(255,255,255,.65); }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; color: #fff; font: 18px/1.6 'Segoe UI', Tahoma, Arial, sans-serif;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='250' height='150' viewBox='0 0 250 150'%3E%3Ctext x='50%25' y='50%25' font-family='Impact, Arial Black, sans-serif' font-weight='bold' font-size='45' fill='rgba(255,255,255,0.042)' text-anchor='middle' dominant-baseline='middle' transform='rotate(-20 125 75)'%3E%D7%99%D7%A9%D7%99%D7%91%D7%90%D7%9C%D7%9F%3C/text%3E%3C/svg%3E") repeat,
+      radial-gradient(circle at center, #1a1a1a 0%, #000 100%) fixed; display: flex; align-items: center; justify-content: center; padding: 24px 16px; }
+  main { width: min(680px, 100%); background: var(--glass); border: 1px solid var(--border); border-radius: 26px; padding: 32px;
+    backdrop-filter: blur(20px); box-shadow: 0 20px 40px rgba(0,0,0,.6); }
+  h1 { margin: 0 0 8px; font-size: 1.8rem; }
+  p.lead { color: var(--muted); margin: 0 0 24px; }
+  .drag { display: flex; justify-content: center; margin: 24px 0; }
+  #bm { display: inline-block; background: var(--primary); color: #fff; text-decoration: none; font-weight: 700; font-size: 1.3rem;
+    padding: 16px 28px; border-radius: 18px; box-shadow: 0 0 40px rgba(225,48,108,.45); cursor: grab; }
+  #bm.loading { opacity: .5; pointer-events: none; }
+  ol { padding-inline-start: 22px; margin: 0; }
+  li { margin: 10px 0; }
+  kbd { background: rgba(255,255,255,.12); border: 1px solid var(--border); border-radius: 6px; padding: 1px 7px; font-family: inherit; font-size: .9em; }
+  .note { color: var(--muted); font-size: .9rem; margin-top: 22px; }
+  a.back { color: var(--primary); }
+</style>
+</head>
+<body>
+<main>
+  <h1>🔄 כפתור העדכון של ישיבאלן</h1>
+  <p class="lead">כפתור אחד בסרגל הסימניות: מוסיף לנגן את הסרטונים החדשים מהשיחה עם אלן, ומחדש את הקישורים לניגון בתוך הדף.</p>
+
+  <div class="drag"><a id="bm" class="loading" href="#">🔄 עדכן ישיבאלן</a></div>
+
+  <h3>התקנה (פעם אחת)</h3>
+  <ol>
+    <li>אם סרגל הסימניות לא מוצג, לוחצים <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>B</kbd>.</li>
+    <li>גוררים את הכפתור הוורוד למעלה אל סרגל הסימניות ומשחררים.</li>
+  </ol>
+
+  <h3>שימוש (ביום של ערב צפייה)</h3>
+  <ol>
+    <li>פותחים באינסטגרם את השיחה עם אלן.</li>
+    <li>לוחצים על "🔄 עדכן ישיבאלן" בסרגל הסימניות. למעלה תופיע תיבה שגוללת אחורה בשיחה ומחדשת קישורים (2–3 דקות, לא לסגור את הלשונית).</li>
+    <li>בסוף לוחצים "▶ פתח בנגן". הנגן נפתח ומקבל את הכל.</li>
+  </ol>
+
+  <p class="note">הכפתור קורא רק את השיחה שפתוחה אצלך ולא שולח שום דבר באינסטגרם. סרטונים חדשים נשמרים בדפדפן הזה, ובפעם הבאה שתבקש מ-Claude לעדכן הם ייכנסו לרשימה הקבועה. אם הכתובת של האתר משתנה (למשל ל-https), מתקינים את הכפתור מחדש מהעמוד הזה.</p>
+  <p class="note"><a class="back" href="./">← חזרה לנגן</a></p>
+</main>
+<script>
+  // Builds the javascript: link from bookmarklet.js, seeding it with the current list so the
+  // first run knows where to stop scrolling and which items are photos or gone.
+  Promise.all([
+    fetch('bookmarklet.js', { cache: 'no-cache' }).then(r => r.text()),
+    fetch('videos.json', { cache: 'no-cache' }).then(r => r.json())
+  ]).then(([src, data]) => {
+    const seed = {};
+    for (const v of data.videos || []) seed[v.c] = v.x ? 'x' : v.p ? 'p' : 'v';
+    const target = new URL('./', location.href).href;
+    const code = src.replace('__SEED__', JSON.stringify(seed)).replace('__TARGET__', JSON.stringify(target));
+    const a = document.getElementById('bm');
+    a.href = 'javascript:' + encodeURIComponent(code);
+    a.classList.remove('loading');
+    a.addEventListener('click', e => { e.preventDefault(); alert('את הכפתור גוררים לסרגל הסימניות, ולוחצים עליו כשהשיחה באינסטגרם פתוחה.'); });
+  }).catch(() => { document.getElementById('bm').textContent = 'שגיאה בטעינה, רענן את העמוד'; });
+</script>
+</body>
+</html>
