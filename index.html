@@ -7,41 +7,53 @@
 <style>
   :root {
     --primary: #e1306c;
-    --glow: rgba(225, 48, 108, 0.35);
-    --glass: rgba(22, 22, 28, 0.82);
-    --border: rgba(255, 255, 255, 0.12);
+    --glow: rgba(225, 48, 108, 0.3);
+    --glass: rgba(28, 28, 35, 0.85);
+    --border: rgba(255, 255, 255, 0.1);
     --text: #fff;
     --muted: rgba(255, 255, 255, 0.6);
     --ok: #25d366;
+    --bg: radial-gradient(circle at center, #1a1a1a 0%, #000000 100%);
+    --pattern: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='250' height='150' viewBox='0 0 250 150'%3E%3Ctext x='50%25' y='50%25' font-family='Impact, Arial Black, sans-serif' font-weight='bold' font-size='45' fill='rgba(255,255,255,0.042)' text-anchor='middle' dominant-baseline='middle' transform='rotate(-20 125 75)'%3E%D7%99%D7%A9%D7%99%D7%91%D7%90%D7%9C%D7%9F%3C/text%3E%3C/svg%3E");
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: #000; color: var(--text);
-    font-family: 'Segoe UI', 'Heebo', Arial, sans-serif; overflow: hidden; }
+  html, body { margin: 0; height: 100%; color: var(--text);
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; overflow: hidden; }
+  body { background: var(--bg); }
 
-  .wallpaper { position: fixed; inset: 0; z-index: 0; opacity: .6;
-    background: radial-gradient(circle at center, #1a1a1a 0%, #000 100%); }
-  .wallpaper::after { content: ""; position: absolute; inset: 0;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='250' height='150' viewBox='0 0 250 150'%3E%3Ctext x='50%25' y='50%25' font-family='Impact, Arial Black, sans-serif' font-weight='bold' font-size='45' fill='rgba(255,255,255,0.07)' text-anchor='middle' dominant-baseline='middle' transform='rotate(-20 125 75)'%3E%D7%99%D7%A9%D7%99%D7%91%D7%90%D7%9C%D7%9F%3C/text%3E%3C/svg%3E"); }
-
-  /* The stage is the whole screen; the iframe is sized/positioned so that only
-     the detected content rectangle lands on screen. */
-  #stage { position: fixed; inset: 0; z-index: 1; overflow: hidden; }
-  #frame { position: absolute; border: 0; background: #000;
-    transition: left .25s ease, top .25s ease, width .25s ease, height .25s ease; }
-  /* Sits over the iframe and paints everything outside the content rectangle, hiding
-     Instagram's header/footer and any letterbox remains. Clicks pass through. */
-  #content-glow { position: absolute; z-index: 2; pointer-events: none; transition: all .25s ease;
-    box-shadow: 0 0 0 200vmax #050507, 0 0 0 1px rgba(255,255,255,.04); }
+  #stage { position: fixed; inset: 0; overflow: hidden; }
+  #frame, #video { position: absolute; border: 0; background: #000; }
+  #frame { display: none; }
+  #video { display: none; cursor: pointer; }
+  body.mode-embed #frame { display: block; }
+  body.mode-native #video { display: block; }
+  /* Wallpaper drawn ABOVE the player with a hole cut where the content is, so Instagram's
+     chrome and letterbox borders disappear and the ישיבאלן background shows around it.
+     The hole is set from JS with clip-path; clicks inside the hole reach the player. */
+  #curtain { position: absolute; inset: 0; z-index: 2; pointer-events: none;
+    background: var(--pattern) repeat, var(--bg); }
+  #curtain.catch { pointer-events: auto; }
+  #glow { position: absolute; z-index: 3; pointer-events: none;
+    box-shadow: 0 0 120px var(--glow), 0 0 30px rgba(0,0,0,1); }
   #calib-box { position: absolute; pointer-events: none; outline: 3px dashed #0ff; display: none; z-index: 5; }
   body.calib #calib-box { display: block; }
+  #seek { position: absolute; z-index: 4; height: 6px; background: rgba(255,255,255,.15); cursor: pointer; display: none; }
+  body.mode-native #seek { display: block; }
+  #seek > i { display: block; height: 100%; width: 0; background: var(--primary); }
+  body.idle #seek { opacity: 0; }
+  #big-play { position: absolute; z-index: 4; width: 110px; height: 110px; border-radius: 50%; display: none;
+    align-items: center; justify-content: center; font-size: 3rem; pointer-events: none;
+    background: rgba(0,0,0,.45); border: 2px solid rgba(255,255,255,.5); transform: translate(-50%,-50%); }
+  body.mode-native.paused #big-play { display: flex; }
 
   /* ---------- floating UI ---------- */
   .glass { background: var(--glass); border: 1px solid var(--border);
-    backdrop-filter: blur(18px) saturate(170%); -webkit-backdrop-filter: blur(18px) saturate(170%);
-    box-shadow: 0 20px 40px rgba(0,0,0,.55); }
+    backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%);
+    box-shadow: 0 20px 40px rgba(0,0,0,.6); }
   .ui { transition: opacity .4s ease, transform .4s cubic-bezier(.22,.61,.36,1); z-index: 10; }
   body.idle .ui { opacity: 0; pointer-events: none; }
   body.idle #controls { transform: translateX(-50%) translateY(24px); }
+  body.idle { cursor: none; }
 
   #controls { position: fixed; bottom: 28px; left: 50%; transform: translateX(-50%);
     display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-radius: 26px; }
@@ -59,6 +71,8 @@
   button.share:hover { background: rgba(37, 211, 102, .35); }
   button.share.sent { background: var(--ok); color: #003d1a; }
   button.icon { padding: 12px 14px; }
+  .native-only { display: none; }
+  body.mode-native .native-only { display: inline-flex; }
 
   #counter { display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: 1.15rem; }
   #index-input { width: 72px; background: rgba(0,0,0,.4); border: 1px solid var(--border); color: var(--primary);
@@ -69,12 +83,12 @@
   #zoom-group { display: flex; align-items: center; gap: 6px; }
   #zoom-label { min-width: 52px; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; }
 
-  #info { position: fixed; top: 24px; right: 24px; padding: 12px 18px; border-radius: 18px;
-    display: flex; flex-direction: column; gap: 4px; min-width: 180px; }
-  #sender { font-size: 1.25rem; font-weight: 700; }
+  #info { position: fixed; top: 24px; right: 24px; padding: 14px 20px; border-radius: 18px;
+    display: flex; flex-direction: column; gap: 6px; min-width: 200px; }
+  #sender { font-size: 1.35rem; font-weight: 700; }
   #sender .who-a { color: #7cc4ff; } #sender .who-n { color: #ffb36b; }
   #meta { color: var(--muted); font-size: .95rem; }
-  #progress { height: 4px; border-radius: 2px; background: rgba(255,255,255,.12); overflow: hidden; margin-top: 4px; }
+  #progress { height: 4px; border-radius: 2px; background: rgba(255,255,255,.12); overflow: hidden; margin-top: 2px; }
   #progress > i { display: block; height: 100%; background: var(--primary); width: 0; transition: width .3s; }
 
   #topbar { position: fixed; top: 24px; left: 24px; display: flex; gap: 10px; }
@@ -84,7 +98,6 @@
     transition: all .25s ease; }
   #toast.show { opacity: 1; transform: translate(-50%,-50%) scale(1); }
 
-  /* settings */
   #settings { position: fixed; inset: 0; z-index: 60; display: none; align-items: center; justify-content: center;
     background: rgba(0,0,0,.55); }
   #settings.open { display: flex; }
@@ -96,16 +109,20 @@
     background: rgba(0,0,0,.4); color: #fff; font: inherit; direction: ltr; }
   #settings .row { display: flex; gap: 10px; margin-top: 20px; flex-wrap: wrap; }
   #settings .hint { color: var(--muted); font-size: .85rem; margin-top: 4px; }
+  #settings .check { display: flex; align-items: center; gap: 10px; margin-top: 14px; color: #fff; }
 
-  #empty { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; z-index: 2; font-size: 1.6rem; }
+  #empty { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; z-index: 20; font-size: 1.6rem; }
 </style>
 </head>
-<body>
-  <div class="wallpaper"></div>
-
+<body class="mode-embed">
   <div id="stage">
-    <div id="content-glow"></div>
-    <iframe id="frame" allow="autoplay; encrypted-media; fullscreen" allowfullscreen scrolling="no"></iframe>
+    <iframe id="frame" allow="autoplay; encrypted-media; fullscreen" allowfullscreen scrolling="no"
+      sandbox="allow-scripts allow-same-origin allow-presentation"></iframe>
+    <video id="video" playsinline preload="auto"></video>
+    <div id="curtain"></div>
+    <div id="glow"></div>
+    <div id="seek"><i></i></div>
+    <div id="big-play">▶</div>
     <div id="calib-box"></div>
   </div>
   <div id="empty">טוען רשימה…</div>
@@ -130,6 +147,8 @@
     </div>
     <button class="big" id="btn-next" title="הבא">⏭</button>
     <button id="btn-next-unwatched" title="קפוץ לסרטון הבא שלא נצפה">⏩ חדש הבא</button>
+    <button class="icon native-only" id="btn-play" title="נגן / השהה">⏯</button>
+    <button class="icon native-only" id="btn-mute" title="השתק">🔊</button>
 
     <div class="sep"></div>
 
@@ -167,10 +186,10 @@
         <option value="web">WhatsApp Web בדפדפן</option>
       </select>
 
-      <label>כיול: גובה הכותרת של אינסטגרם בתוך הנגן (פיקסלים)</label>
-      <input type="number" id="set-header" step="1">
-      <label>כיול: יחס תיבת המדיה של אינסטגרם (גובה/רוחב)</label>
-      <input type="number" id="set-boxratio" step="0.01">
+      <label class="check"><input type="checkbox" id="set-autonext"> מעבר אוטומטי לסרטון הבא בסוף סרטון</label>
+
+      <label>נגן ישיר</label>
+      <div class="hint" id="native-status"></div>
 
       <div class="row">
         <button id="btn-calib">🔲 הצג מסגרת זיהוי</button>
@@ -188,61 +207,107 @@
   const save = (k, v) => { try { localStorage.setItem(NS + k, JSON.stringify(v)); } catch {} };
 
   const NAMES = { a: 'אלן', n: 'נאור' };
-  const settings = Object.assign({ phoneA: '', phoneN: '', waMode: 'app', header: 54, boxRatio: 1.25, auto: true }, load('settings', {}));
+  const settings = Object.assign({ phoneA: '', phoneN: '', waMode: 'app', auto: true, autoNext: true, muted: false }, load('settings', {}));
   const watched = new Set(load('watched', []));
   const shared = load('shared', {});        // code -> ['a','n']
   const adjust = load('adjust', {});        // code -> {z, dy}
-  let videos = [], idx = 0;
+  let media = load('media', { exp: 0, map: {} });   // direct video links, imported from the Instagram tab; never in the repo
+  const failed = new Set();                 // direct links that errored this session
+  let videos = [], idx = 0, mode = 'embed';
 
   const $ = id => document.getElementById(id);
-  const frame = $('frame'), stage = $('stage'), glow = $('content-glow'), calib = $('calib-box');
+  const frame = $('frame'), video = $('video'), stage = $('stage');
 
-  // ---------- geometry ----------
-  // Instagram's /embed/ page, at iframe width W: a header of h px, then a media box W wide
-  // and m*W tall (clipped), holding a <video> element v*W tall drawn with object-fit: contain.
-  // h, m and v were measured per video by rendering its embed during the scrape; the video
-  // aspect ratio (ar) and content band [b0,b1] (fraction of frame height that is not a
-  // uniform-colour border) come from its poster frame. Everything except h scales with W,
-  // so we can solve for the W and offset that put exactly the content band full-screen.
-  function layout() {
-    const v = videos[idx]; if (!v) return;
+  // ---------- content-band helpers ----------
+  function cleanBand(b) {
+    if (!settings.auto || !b) return [0, 1];
+    b = b.slice();
+    if (b[0] < 0.04) b[0] = 0;
+    if (b[1] > 0.96) b[1] = 1;
+    if (b[1] - b[0] < 0.2) return [0, 1];
+    return b;
+  }
+
+  // Place the hole in the curtain (and the glow / seek bar) over the content rectangle.
+  function setHole(r) {
     const SW = stage.clientWidth, SH = stage.clientHeight;
-    const H = v.h ?? settings.header;
-    const M = v.m || settings.boxRatio;            // media box height / width
-    const E = v.v || M;                            // video element height / width
-    const ar = v.ar || 0.5625;
-    let dispW, dispH, x0, y0;                      // the drawn frame, per unit of W, relative to media top
+    const L = Math.max(0, r.left), T = Math.max(0, r.top), R = Math.min(SW, r.left + r.width), B = Math.min(SH, r.top + r.height);
+    $('curtain').style.clipPath = `polygon(evenodd, 0 0, ${SW}px 0, ${SW}px ${SH}px, 0 ${SH}px, 0 0, ${L}px ${T}px, ${L}px ${B}px, ${R}px ${B}px, ${R}px ${T}px, ${L}px ${T}px)`;
+    for (const el of [$('glow'), $('calib-box')]) Object.assign(el.style, { left: L + 'px', top: T + 'px', width: (R - L) + 'px', height: (B - T) + 'px' });
+    Object.assign($('seek').style, { left: L + 'px', width: (R - L) + 'px', top: (B - 6) + 'px' });
+    Object.assign($('big-play').style, { left: (L + R) / 2 + 'px', top: (T + B) / 2 + 'px' });
+  }
+
+  // ---------- geometry: Instagram embed ----------
+  // At iframe width W the embed has a header of h px, then a media box m*W tall (clipped),
+  // holding a <video> v*W tall drawn with object-fit: contain. h/m/v were measured per
+  // video during the scrape; ar and the content band b come from its poster frame.
+  function layoutEmbed(v, adj) {
+    const SW = stage.clientWidth, SH = stage.clientHeight;
+    const H = v.h ?? 54, M = v.m || 1.25, E = v.v || M, ar = v.ar || 0.5625;
+    let dispW, dispH, x0, y0;
     if (ar > 1 / E) { dispW = 1; dispH = 1 / ar; x0 = 0; y0 = (E - dispH) / 2; }
     else { dispH = E; dispW = E * ar; x0 = (1 - dispW) / 2; y0 = 0; }
-    let b = [0, 1];
-    if (settings.auto && v.b) {
-      b = v.b.slice();
-      if (b[0] < 0.04) b[0] = 0;          // ignore slivers
-      if (b[1] > 0.96) b[1] = 1;
-      if (b[1] - b[0] < 0.2) b = [0, 1];   // implausible detection
-    }
-    const top0 = Math.max(0, y0 + b[0] * dispH), bot0 = Math.min(M, y0 + b[1] * dispH);  // clip to the media box
+    const b = cleanBand(v.b);
+    const top0 = Math.max(0, y0 + b[0] * dispH), bot0 = Math.min(M, y0 + b[1] * dispH);
     const cw = dispW, ch = Math.max(0.05, bot0 - top0);
-    const cx = x0, cy = top0;
-    const R = Math.max(M, E);
-    const adj = adjust[v.c] || { z: 1, dy: 0 };
     const W = Math.min(SW / cw, SH / ch) * adj.z;
-    const left = (SW - cw * W) / 2 - cx * W;
-    const top = (SH - ch * W) / 2 - (H + cy * W) + adj.dy * SH;
-    Object.assign(frame.style, { width: W + 'px', height: (H + R * W + 320) + 'px', left: left + 'px', top: top + 'px' });
-    const box = { left: left + cx * W, top: top + H + cy * W, width: cw * W, height: ch * W };
-    for (const el of [glow, calib]) Object.assign(el.style, { left: box.left + 'px', top: box.top + 'px', width: box.width + 'px', height: box.height + 'px' });
+    const left = (SW - cw * W) / 2 - x0 * W;
+    const top = (SH - ch * W) / 2 - (H + top0 * W) + adj.dy * SH;
+    Object.assign(frame.style, { width: W + 'px', height: (H + Math.max(M, E) * W + 320) + 'px', left: left + 'px', top: top + 'px' });
+    setHole({ left: left + x0 * W, top: top + H + top0 * W, width: cw * W, height: ch * W });
+  }
+
+  // ---------- geometry: native <video> ----------
+  // The poster may be Instagram's 9:16 padding of a wider video; map its band onto the real frame.
+  function layoutNative(v, m, adj) {
+    const SW = stage.clientWidth, SH = stage.clientHeight;
+    const vw = m.w || video.videoWidth || 9, vh = m.h || video.videoHeight || 16;
+    const real = vw / vh, pa = v.ar || real;
+    let b = cleanBand(v.b);
+    if (real > pa * 1.05) {                       // poster = real video letterboxed into a taller frame
+      const f = pa / real, o = (1 - f) / 2;
+      b = [Math.max(0, (b[0] - o) / f), Math.min(1, (b[1] - o) / f)];
+      if (b[1] - b[0] < 0.2) b = [0, 1];
+    }
+    const cw = vw, ch = (b[1] - b[0]) * vh, cy = b[0] * vh;
+    const s = Math.min(SW / cw, SH / ch) * adj.z;
+    const left = (SW - cw * s) / 2, top = (SH - ch * s) / 2 - cy * s + adj.dy * SH;
+    Object.assign(video.style, { width: vw * s + 'px', height: vh * s + 'px', left: left + 'px', top: top + 'px' });
+    setHole({ left, top: top + cy * s, width: cw * s, height: ch * s });
+  }
+
+  function layout() {
+    const v = videos[idx]; if (!v) return;
+    const adj = adjust[v.c] || { z: 1, dy: 0 };
+    if (mode === 'native') layoutNative(v, media.map[v.c], adj); else layoutEmbed(v, adj);
     $('zoom-label').textContent = Math.round(adj.z * 100) + '%';
   }
 
   // ---------- playback ----------
+  // each link carries its own expiry (e, unix seconds, from Instagram's signed URL)
+  const nativeOk = c => { const m = media.map[c]; return !!m && (m.e || media.exp) * 1000 > Date.now() && !failed.has(c); };
+  const validCount = () => Object.keys(media.map).filter(nativeOk).length;
+
+  function setMode(m) { mode = m; document.body.classList.toggle('mode-native', m === 'native'); document.body.classList.toggle('mode-embed', m === 'embed'); }
+
   function show(i) {
     if (!videos.length) return;
     const prev = videos[idx];
     if (prev && i !== idx) markWatched(prev.c);
     idx = (i + videos.length) % videos.length;
     const v = videos[idx];
-    frame.src = `https://www.instagram.com/reel/${v.c}/embed/?autoplay=1`;
+    if (nativeOk(v.c)) {
+      setMode('native');
+      frame.removeAttribute('src');
+      video.muted = settings.muted;
+      video.src = media.map[v.c].u;
+      video.play().catch(() => document.body.classList.add('paused'));
+    } else {
+      setMode('embed');
+      video.pause(); video.removeAttribute('src'); video.load();
+      frame.src = `https://www.instagram.com/reel/${v.c}/embed/?autoplay=1`;
+    }
     $('btn-external').href = `https://www.instagram.com/reel/${v.c}/`;
     $('index-input').value = idx + 1;
     save('index', idx);
@@ -251,16 +316,28 @@
   }
   function markWatched(code) { watched.add(code); save('watched', [...watched]); }
 
+  video.addEventListener('loadedmetadata', layout);
+  video.addEventListener('play', () => document.body.classList.remove('paused'));
+  video.addEventListener('pause', () => document.body.classList.add('paused'));
+  video.addEventListener('ended', () => { if (settings.autoNext) show(idx + 1); else { video.currentTime = 0; video.play(); } });
+  video.addEventListener('error', () => {           // expired or blocked link: fall back to the embed
+    const v = videos[idx]; if (!v || mode !== 'native' || !video.getAttribute('src')) return;
+    failed.add(v.c); show(idx);
+  });
+  video.addEventListener('timeupdate', () => { if (video.duration) $('seek').firstElementChild.style.width = (video.currentTime / video.duration * 100) + '%'; });
+  video.addEventListener('click', () => video.paused ? video.play() : video.pause());
+  $('seek').addEventListener('click', e => { const r = e.currentTarget.getBoundingClientRect(); if (video.duration) video.currentTime = (e.clientX - r.left) / r.width * video.duration; });
+
   function renderInfo() {
     const v = videos[idx];
-    $('sender').innerHTML = v.f ? `נשלח ע״י <span class="who-${v.f}">${NAMES[v.f]}</span>` : 'מהארכיון';
+    $('sender').innerHTML = v.f ? `נשלח ע״י <span class="who-${v.f}">${NAMES[v.f]}</span>` : 'שולח לא ידוע';
     const seen = watched.has(v.c) ? '✓ נצפה' : '● חדש';
-    const kind = v.b && v.b[1] - v.b[0] < 0.8 ? ' · 🎬 מסגרת זוהתה' : '';
-    $('meta').textContent = `${seen}${kind}`;
+    $('meta').textContent = seen + (mode === 'native' ? ' · נגן ישיר' : ' · חלון אינסטגרם');
     const done = videos.filter(x => watched.has(x.c)).length;
     $('progress').firstElementChild.style.width = (done / videos.length * 100) + '%';
     $('progress').title = `נצפו ${done} מתוך ${videos.length}`;
     $('btn-fit').classList.toggle('on', settings.auto);
+    $('btn-mute').textContent = settings.muted ? '🔇' : '🔊';
     const s = shared[v.c] || [];
     $('btn-share-a').classList.toggle('sent', s.includes('a'));
     $('btn-share-n').classList.toggle('sent', s.includes('n'));
@@ -299,9 +376,21 @@
     toast(`📤 נפתח וואטסאפ ל${NAMES[who]}, לחץ שלח`);
   }
 
+  // ---------- import of direct video links (posted from the Instagram tab) ----------
+  window.addEventListener('message', e => {
+    if (e.origin !== 'https://www.instagram.com' || !e.data || e.data.type !== 'yb-media') return;
+    const map = e.data.map || {};
+    media = { exp: e.data.exp || 0, map: Object.assign({}, media.map, map) };
+    save('media', media); failed.clear();
+    toast(`🎬 נטענו ${Object.keys(map).length} סרטונים לנגן הישיר`);
+    if (e.source) e.source.postMessage({ type: 'yb-media-ok', n: Object.keys(map).length }, e.origin);
+    show(idx);
+  });
+  if (location.hash === '#import' && window.opener) window.opener.postMessage({ type: 'yb-ready' }, 'https://www.instagram.com');
+
   // ---------- misc ui ----------
   let toastT;
-  function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 1800); }
+  function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2200); }
 
   let idleT;
   function wake() { document.body.classList.remove('idle'); clearTimeout(idleT); idleT = setTimeout(() => { if (!$('settings').classList.contains('open')) document.body.classList.add('idle'); }, 3000); }
@@ -310,6 +399,8 @@
   $('btn-prev').onclick = () => show(idx - 1);
   $('btn-next').onclick = () => show(idx + 1);
   $('btn-next-unwatched').onclick = nextUnwatched;
+  $('btn-play').onclick = () => video.paused ? video.play() : video.pause();
+  $('btn-mute').onclick = () => { settings.muted = !settings.muted; video.muted = settings.muted; save('settings', settings); renderInfo(); };
   $('btn-fit').onclick = () => { settings.auto = !settings.auto; save('settings', settings); layout(); renderInfo(); toast(settings.auto ? '🪄 התאמה אוטומטית' : 'תצוגה מקורית'); };
   $('btn-zoom-in').onclick = () => tweak(+0.05, 0);
   $('btn-zoom-out').onclick = () => tweak(-0.05, 0);
@@ -322,38 +413,37 @@
   $('index-input').addEventListener('change', e => { const n = parseInt(e.target.value, 10); if (n >= 1 && n <= videos.length) show(n - 1); else e.target.value = idx + 1; e.target.blur(); });
   stage.addEventListener('wheel', e => { e.preventDefault(); tweak(e.deltaY < 0 ? 0.05 : -0.05, 0); }, { passive: false });
 
-  // settings
   const openSettings = () => {
     $('set-phone-a').value = settings.phoneA; $('set-phone-n').value = settings.phoneN;
-    $('set-wa-mode').value = settings.waMode; $('set-header').value = settings.header; $('set-boxratio').value = settings.boxRatio;
+    $('set-wa-mode').value = settings.waMode; $('set-autonext').checked = settings.autoNext;
+    const n = validCount();
+    $('native-status').textContent = n
+      ? `${n} מתוך ${videos.length} מנוגנים ישירות בדף (השאר: חלון אינסטגרם). הקישורים פגים אחרי כמה ימים, ואז מבקשים מ-Claude "עדכן".`
+      : 'אין קישורים ישירים בתוקף, הסרטונים מנוגנים דרך חלון של אינסטגרם. לבקש מ-Claude "עדכן".';
     $('settings').classList.add('open');
   };
   $('btn-settings').onclick = openSettings;
   $('btn-close-settings').onclick = () => {
     settings.phoneA = $('set-phone-a').value.trim(); settings.phoneN = $('set-phone-n').value.trim();
-    settings.waMode = $('set-wa-mode').value;
-    settings.header = parseFloat($('set-header').value) || 54; settings.boxRatio = parseFloat($('set-boxratio').value) || 1.25;
+    settings.waMode = $('set-wa-mode').value; settings.autoNext = $('set-autonext').checked;
     save('settings', settings); $('settings').classList.remove('open'); layout();
   };
-  for (const id of ['set-header', 'set-boxratio']) $(id).addEventListener('input', () => {
-    settings.header = parseFloat($('set-header').value) || 54; settings.boxRatio = parseFloat($('set-boxratio').value) || 1.25; layout();
-  });
   $('btn-calib').onclick = () => document.body.classList.toggle('calib');
   $('btn-reset-watched').onclick = () => { if (confirm('לאפס את כל הסימונים של "נצפה"?')) { watched.clear(); save('watched', []); renderInfo(); } };
   $('settings').addEventListener('click', e => { if (e.target.id === 'settings') $('btn-close-settings').click(); });
 
-  // keyboard (optional; RTL: left = next)
   document.addEventListener('keydown', e => {
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
     if (e.key === 'ArrowLeft') show(idx + 1);
     if (e.key === 'ArrowRight') show(idx - 1);
+    if (e.key === ' ' && mode === 'native') { e.preventDefault(); video.paused ? video.play() : video.pause(); }
   });
   window.addEventListener('resize', layout);
   document.addEventListener('fullscreenchange', () => setTimeout(layout, 100));
 
   // ---------- boot ----------
   fetch('videos.json', { cache: 'no-cache' }).then(r => r.json()).then(data => {
-    videos = (data.videos || []).filter(v => !v.x);   // x: removed from Instagram, skip
+    videos = (data.videos || []).filter(v => !v.x);   // x: removed from Instagram
     $('total').textContent = videos.length;
     $('index-input').max = videos.length;
     if (!videos.length) { $('empty').style.display = 'flex'; $('empty').textContent = 'אין סרטונים ברשימה'; return; }
