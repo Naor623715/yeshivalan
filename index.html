@@ -248,6 +248,25 @@
 <script>
 (() => {
   // ---------- storage (wrapped: may be unavailable) ----------
+  // ---------- move from http:// to https:// (browser storage is per address, so carry it over once) ----------
+  if (location.protocol === 'http:' && /(^|\.)yeshivalan\.club$/.test(location.hostname)) {
+    fetch('https://yeshivalan.club/videos.json', { mode: 'no-cors', cache: 'no-store' }).then(() => {
+      const keep = {};
+      for (const k of Object.keys(localStorage)) if (k.startsWith('yb4_') && k !== 'yb4_media') keep[k] = localStorage.getItem(k);
+      if (keep.yb4_settings) {               // phone numbers never go into the address bar
+        try { const st = JSON.parse(keep.yb4_settings); delete st.phoneA; delete st.phoneN; keep.yb4_settings = JSON.stringify(st); } catch (e) {}
+      }
+      location.replace('https://yeshivalan.club/#migrate=' + encodeURIComponent(JSON.stringify(keep)));
+    }).catch(() => {});                     // https not ready yet: stay on http
+  }
+  if (location.hash.startsWith('#migrate=')) {
+    try {
+      const d = JSON.parse(decodeURIComponent(location.hash.slice(9)));
+      for (const [k, v] of Object.entries(d)) if (k.startsWith('yb4_') && localStorage.getItem(k) === null) localStorage.setItem(k, v);
+    } catch (e) {}
+    history.replaceState(null, '', location.pathname);
+  }
+
   const NS = 'yb4_';
   const load = (k, d) => { try { const v = localStorage.getItem(NS + k); return v === null ? d : JSON.parse(v); } catch { return d; } };
   const save = (k, v) => { try { localStorage.setItem(NS + k, JSON.stringify(v)); } catch {} };
