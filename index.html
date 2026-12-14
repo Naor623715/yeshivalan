@@ -269,6 +269,11 @@
     } catch (e) {}
     history.replaceState(null, '', location.pathname);
   }
+  // key for the encrypted link file (links.enc): arrives once in a #k= link, never sent to any server
+  if (location.hash.startsWith('#k=')) {
+    try { localStorage.setItem('yb4_lk', JSON.stringify(location.hash.slice(3))); } catch (e) {}
+    history.replaceState(null, '', location.pathname);
+  }
 
   const NS = 'yb4_';
   const load = (k, d) => { try { const v = localStorage.getItem(NS + k); return v === null ? d : JSON.parse(v); } catch { return d; } };
@@ -510,10 +515,18 @@
     const url = `https://www.instagram.com/reel/${v.c}/`;
     const phone = (who === 'a' ? settings.phoneA : settings.phoneN).replace(/\D/g, '');
     const text = encodeURIComponent(url);
-    const href = settings.waMode === 'app'
-      ? `whatsapp://send?${phone ? 'phone=' + phone + '&' : ''}text=${text}`
-      : `https://wa.me/${phone}?text=${text}`;
-    window.open(href, '_blank');
+    const q = `${phone ? 'phone=' + phone + '&' : ''}text=${text}`;
+    const web = () => window.open(`https://web.whatsapp.com/send?${q}`, 'yb-wa');
+    if (settings.waMode === 'app') {
+      // try the WhatsApp app without opening a blank tab; on a computer without the app, use WhatsApp Web from now on
+      let left = false; const gone = () => { left = true; };
+      window.addEventListener('blur', gone); document.addEventListener('visibilitychange', gone);
+      location.href = `whatsapp://send?${q}`;
+      setTimeout(() => {
+        window.removeEventListener('blur', gone); document.removeEventListener('visibilitychange', gone);
+        if (!left) { settings.waMode = 'web'; save('settings', settings); web(); }
+      }, 2000);
+    } else web();
     const s = shared[v.c] || []; if (!s.includes(who)) s.push(who);
     shared[v.c] = s; save('shared', shared);
     renderInfo();
@@ -688,8 +701,22 @@
   window.addEventListener('resize', layout);
   document.addEventListener('fullscreenchange', () => setTimeout(layout, 100));
 
+  // ---------- shared direct links: links.enc in the site is encrypted; only browsers that got the #k= link can open it ----------
+  async function loadSharedLinks() {
+    const key = load('lk', null); if (!key || !crypto.subtle) return;
+    try {
+      const f = await (await fetch('links.enc', { cache: 'no-cache' })).json();
+      const b = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), ch => ch.charCodeAt(0));
+      const k = await crypto.subtle.importKey('raw', new Uint8Array(key.match(/../g).map(h => parseInt(h, 16))), 'AES-GCM', false, ['decrypt']);
+      const map = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b(f.iv) }, k, b(f.ct))));
+      let n = 0;
+      for (const [c, m] of Object.entries(map)) { const o = media.map[c]; if (!o || (o.e || 0) < m.e) { media.map[c] = m; n++; } }
+      if (n) save('media', media);
+    } catch (e) {}
+  }
+
   // ---------- boot ----------
-  fetch('videos.json', { cache: 'no-cache' }).then(r => r.json()).then(data => {
+  Promise.all([fetch('videos.json', { cache: 'no-cache' }).then(r => r.json()), loadSharedLinks()]).then(([data]) => {
     rawList = data.videos || [];
     all = (data.videos || []).filter(v => !v.x);      // x: removed from Instagram
     const have = new Set((data.videos || []).map(v => v.c));
