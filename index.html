@@ -165,7 +165,7 @@
 
   <div id="topbar" class="ui">
     <button class="icon glass" id="btn-settings" title="הגדרות">⚙️</button>
-    <button class="icon glass" id="btn-trash" title="סל מחזור">🗑️<span id="trash-n"></span></button>
+    <button class="icon glass" id="btn-trash" title="סל מחזור">♻️<span id="trash-n"></span></button>
     <button class="icon glass" id="btn-fullscreen" title="מסך מלא">⛶</button>
     <a class="btn glass" id="btn-external" target="_blank" rel="noopener" title="פתח באינסטגרם">↗ אינסטגרם</a>
     <button class="glass" id="updater" title="מושך סרטונים חדשים וקישורי ניגון מהשיחה באינסטגרם">
@@ -206,7 +206,7 @@
 
   <div id="trash">
     <div class="panel glass">
-      <h2>🗑️ סל מחזור</h2>
+      <h2>♻️ סל מחזור</h2>
       <div class="hint">סרטון שסיימתם לצפות בו (עברתם ממנו לסרטון אחר) נזרק לכאן אוטומטית, ונמחק לצמיתות אחרי 49 שעות.</div>
       <div id="trash-list"></div>
       <div class="row">
@@ -361,7 +361,7 @@
     video.pause(); video.removeAttribute('src'); video.load(); frame.removeAttribute('src');
     document.body.classList.add('all-done');
     $('empty').style.display = 'flex';
-    $('empty').innerHTML = 'ראיתם הכל 🎉<br><small style="opacity:.7">סרטונים חדשים: "🔄 עדכן" בפינה · צפייה חוזרת: 🗑️ סל מחזור</small>';
+    $('empty').innerHTML = 'ראיתם הכל 🎉<br><small style="opacity:.7">סרטונים חדשים: "🔄 עדכן" בפינה · צפייה חוזרת: ♻️ סל מחזור</small>';
     $('sender').textContent = 'אין סרטונים בתור'; $('meta').textContent = ''; $('index-input').value = 0;
   }
 
@@ -374,7 +374,7 @@
       if (prev.c === target.c) { toTrash(prev.c); rebuild(); return showEmpty(); }   // that was the last one
       toTrash(prev.c);
       rebuild(target.c);
-      toast('🗑️ הסרטון הקודם עבר לסל המחזור');
+      toast('♻️ הסרטון הקודם עבר לסל המחזור');
     } else idx = videos.indexOf(target);
     const v = videos[idx];
     if (nativeOk(v.c)) {
