@@ -405,7 +405,10 @@
     $('sender').textContent = 'אין סרטונים בתור'; $('meta').textContent = ''; $('index-input').value = 0;
   }
 
+  const HOSTS = ['video.xx.fbcdn.net', 'scontent.cdninstagram.com'];
+  let hostTry = 0;
   function show(i, opts = {}) {
+    if (!opts.retry) hostTry = 0;
     if (!videos.length) return showEmpty();
     document.body.classList.remove('all-done'); $('empty').style.display = 'none'; clearTimeout(waitT);
     const n = videos.length, target = videos[((i % n) + n) % n], prev = videos[idx];
@@ -417,9 +420,17 @@
       toast('📦 הסרטון הקודם עבר לארכיון');
     } else idx = videos.indexOf(target);
     const v = videos[idx];
-    if (nativeOk(v.c)) {
-      // Instagram's video server forbids <video> on other sites (Cross-Origin-Resource-Policy), but the file
-      // still plays when it is opened as its own page, so it is loaded into the frame, sized to the video
+    if (nativeOk(v.c) && hostTry < HOSTS.length) {
+      // Instagram's regional video servers forbid <video> on other sites (Cross-Origin-Resource-Policy);
+      // the same signed file served from these hosts has no such rule
+      setMode('native');
+      frame.removeAttribute('src');
+      video.muted = settings.muted;
+      const u = new URL(media.map[v.c].u); u.host = HOSTS[hostTry];
+      video.src = u.toString();
+      video.play().catch(() => document.body.classList.add('paused'));
+    } else if (nativeOk(v.c)) {
+      // last resort: the file opened as its own page inside the frame (plays, but only with its own ▶ button)
       setMode('direct');
       video.pause(); video.removeAttribute('src'); video.load();
       frame.src = media.map[v.c].u;
@@ -436,7 +447,7 @@
       video.pause(); video.removeAttribute('src'); video.load();
       frame.src = `https://www.instagram.com/reel/${v.c}/embed/?autoplay=1`;
     }
-    if (mode === 'direct') fetchLinks();          // quietly prepare the next videos
+    if (mode === 'direct' || mode === 'native') fetchLinks();          // quietly prepare the next videos
     $('btn-external').href = `https://www.instagram.com/reel/${v.c}/`;
     $('index-input').value = idx + 1;
     save('cur', v.c);
@@ -481,9 +492,9 @@
   video.addEventListener('play', () => document.body.classList.remove('paused'));
   video.addEventListener('pause', () => document.body.classList.add('paused'));
   video.addEventListener('ended', () => { if (settings.autoNext) show(idx + 1); else { video.currentTime = 0; video.play(); } });
-  video.addEventListener('error', () => {           // expired or blocked link: fall back to the embed
+  video.addEventListener('error', () => {           // blocked on this host: try the next one, then the frame
     const v = videos[idx]; if (!v || mode !== 'native' || !video.getAttribute('src')) return;
-    failed.add(v.c); show(idx);
+    hostTry++; show(idx, { keep: true, retry: true });
   });
   video.addEventListener('timeupdate', () => { if (video.duration) $('seek').firstElementChild.style.width = (video.currentTime / video.duration * 100) + '%'; });
   video.addEventListener('click', () => video.paused ? video.play() : video.pause());
@@ -493,7 +504,7 @@
     const v = videos[idx]; if (!v) return;
     $('sender').innerHTML = v.f ? `נשלח ע״י <span class="who-${v.f}">${NAMES[v.f]}</span>` : 'שולח לא ידוע';
     const seen = watched.has(v.c) ? '✓ נצפה' : '● חדש';
-    $('meta').textContent = seen + (mode === 'direct' ? ' · נגן ישיר' : ' · חלון אינסטגרם');
+    $('meta').textContent = seen + (mode === 'native' || mode === 'direct' ? ' · נגן ישיר' : ' · חלון אינסטגרם');
     const done = all.length - videos.length;
     $('progress').firstElementChild.style.width = (done / Math.max(1, all.length) * 100) + '%';
     $('progress').title = `נצפו ${done} מתוך ${all.length}`;
@@ -562,7 +573,7 @@
       rebuild(videos[idx] && videos[idx].c);
       if (wasEmpty) idx = 0;
     }
-    if (wasEmpty || mode === 'embed' || mode === 'wait') show(idx, { keep: true });    // don't interrupt a video that is already playing
+    if (wasEmpty || mode === 'embed' || mode === 'wait' || (mode === 'native' && !video.currentTime)) show(idx, { keep: true });    // don't interrupt a video that is already playing
     return { n: Object.keys(map).length, added: add.length };
   }
   window.addEventListener('message', e => {
