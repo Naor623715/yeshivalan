@@ -338,7 +338,7 @@
 
   // ---------- geometry: native <video> ----------
   // The poster may be Instagram's 9:16 padding of a wider video; map its band onto the real frame.
-  function layoutNative(v, m, adj) {
+  function layoutNative(v, m, adj, el = video) {
     const SW = stage.clientWidth, SH = stage.clientHeight;
     const vw = m.w || video.videoWidth || 9, vh = m.h || video.videoHeight || 16;
     const real = vw / vh, pa = v.ar || real;
@@ -351,14 +351,16 @@
     const cw = vw, ch = (b[1] - b[0]) * vh, cy = b[0] * vh;
     const s = Math.min(SW / cw, SH / ch) * adj.z;
     const left = (SW - cw * s) / 2, top = (SH - ch * s) / 2 - cy * s + adj.dy * SH;
-    Object.assign(video.style, { width: vw * s + 'px', height: vh * s + 'px', left: left + 'px', top: top + 'px' });
+    Object.assign(el.style, { width: vw * s + 'px', height: vh * s + 'px', left: left + 'px', top: top + 'px' });
     setHole({ left, top: top + cy * s, width: cw * s, height: ch * s });
   }
 
   function layout() {
     const v = videos[idx]; if (!v) return;
     const adj = adjust[v.c] || { z: 1, dy: 0 };
-    if (mode === 'native') layoutNative(v, media.map[v.c], adj); else layoutEmbed(v, adj);
+    if (mode === 'native') layoutNative(v, media.map[v.c], adj);
+    else if (mode === 'direct') layoutNative(v, media.map[v.c], adj, frame);
+    else layoutEmbed(v, adj);
     $('zoom-label').textContent = Math.round(adj.z * 100) + '%';
   }
 
@@ -367,7 +369,7 @@
   const nativeOk = c => { const m = media.map[c]; return !!m && (m.e || media.exp) * 1000 > Date.now() && !failed.has(c); };
   const validCount = () => Object.keys(media.map).filter(nativeOk).length;
 
-  function setMode(m) { mode = m; document.body.classList.toggle('mode-native', m === 'native'); document.body.classList.toggle('mode-embed', m === 'embed'); }
+  function setMode(m) { mode = m; document.body.classList.toggle('mode-native', m === 'native'); document.body.classList.toggle('mode-embed', m === 'embed' || m === 'direct'); }
 
   function rebuild(keepCode) {
     videos = all.filter(v => !trash[v.c] && !purged.has(v.c));
@@ -405,11 +407,11 @@
     } else idx = videos.indexOf(target);
     const v = videos[idx];
     if (nativeOk(v.c)) {
-      setMode('native');
-      frame.removeAttribute('src');
-      video.muted = settings.muted;
-      video.src = media.map[v.c].u;
-      video.play().catch(() => document.body.classList.add('paused'));
+      // Instagram's video server forbids <video> on other sites (Cross-Origin-Resource-Policy), but the file
+      // still plays when it is opened as its own page, so it is loaded into the frame, sized to the video
+      setMode('direct');
+      video.pause(); video.removeAttribute('src'); video.load();
+      frame.src = media.map[v.c].u;
     } else if (canFetch(v) && !opts.embed) {
       setMode('wait');
       video.pause(); video.removeAttribute('src'); video.load(); frame.removeAttribute('src');
@@ -423,7 +425,7 @@
       video.pause(); video.removeAttribute('src'); video.load();
       frame.src = `https://www.instagram.com/reel/${v.c}/embed/?autoplay=1`;
     }
-    if (mode === 'native') fetchLinks();          // quietly prepare the next videos
+    if (mode === 'direct') fetchLinks();          // quietly prepare the next videos
     $('btn-external').href = `https://www.instagram.com/reel/${v.c}/`;
     $('index-input').value = idx + 1;
     save('cur', v.c);
@@ -480,7 +482,7 @@
     const v = videos[idx]; if (!v) return;
     $('sender').innerHTML = v.f ? `נשלח ע״י <span class="who-${v.f}">${NAMES[v.f]}</span>` : 'שולח לא ידוע';
     const seen = watched.has(v.c) ? '✓ נצפה' : '● חדש';
-    $('meta').textContent = seen + (mode === 'native' ? ' · נגן ישיר' : ' · חלון אינסטגרם');
+    $('meta').textContent = seen + (mode === 'direct' ? ' · נגן ישיר' : ' · חלון אינסטגרם');
     const done = all.length - videos.length;
     $('progress').firstElementChild.style.width = (done / Math.max(1, all.length) * 100) + '%';
     $('progress').title = `נצפו ${done} מתוך ${all.length}`;
@@ -549,7 +551,7 @@
       rebuild(videos[idx] && videos[idx].c);
       if (wasEmpty) idx = 0;
     }
-    if (wasEmpty || mode !== 'native' || !video.currentTime) show(idx, { keep: true });    // don't interrupt a video that is already playing
+    if (wasEmpty || mode === 'embed' || mode === 'wait') show(idx, { keep: true });    // don't interrupt a video that is already playing
     return { n: Object.keys(map).length, added: add.length };
   }
   window.addEventListener('message', e => {
