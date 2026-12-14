@@ -56,6 +56,12 @@
   body.idle { cursor: none; }
   #waker { position: fixed; inset: 0; z-index: 9; display: none; }
   body.idle #waker { display: block; }
+  /* direct mode: the video is a cross-site page that ignores clicks on the picture, so clicks there restart it;
+     the strip at its bottom is left free for the video's own play/pause/seek bar */
+  #tap { position: absolute; z-index: 3; display: none; cursor: pointer; }
+  body.mode-direct #tap { display: block; }
+  .direct-only { display: none; }
+  body.mode-direct .direct-only { display: inline-flex; }
 
   #controls { position: fixed; bottom: 28px; left: 50%; transform: translateX(-50%);
     display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-radius: 26px; }
@@ -153,6 +159,7 @@
     <video id="video" playsinline preload="auto"></video>
     <div id="curtain"></div>
     <div id="waker"></div>
+    <div id="tap" title="נגן שוב מההתחלה"></div>
     <div id="glow"></div>
     <div id="seek"><i></i></div>
     <div id="big-play">▶</div>
@@ -185,6 +192,7 @@
     <button class="big" id="btn-next" title="הבא">⏭</button>
     <button id="btn-next-unwatched" title="קפוץ לסרטון הבא שלא נצפה">⏩ חדש הבא</button>
     <button class="icon native-only" id="btn-play" title="נגן / השהה">⏯</button>
+    <button class="icon direct-only" id="btn-replay" title="נגן שוב מההתחלה">↻</button>
     <button class="icon native-only" id="btn-mute" title="השתק">🔊</button>
 
     <div class="sep"></div>
@@ -350,6 +358,10 @@
     const s = Math.min(SW / cw, SH / ch) * adj.z;
     const left = (SW - cw * s) / 2, top = (SH - ch * s) / 2 - cy * s + adj.dy * SH;
     Object.assign(el.style, { width: vw * s + 'px', height: vh * s + 'px', left: left + 'px', top: top + 'px' });
+    if (el === frame) {                           // click layer over the picture, ending 60px above the video's own control bar
+      const SH2 = stage.clientHeight, T = Math.max(0, top + cy * s), B = Math.min(SH2, top + cy * s + ch * s, top + vh * s - 60);
+      Object.assign($('tap').style, { left: Math.max(0, left) + 'px', width: Math.min(SW, cw * s) + 'px', top: T + 'px', height: Math.max(0, B - T) + 'px' });
+    }
     setHole({ left, top: top + cy * s, width: cw * s, height: ch * s });
   }
 
@@ -367,7 +379,7 @@
   const nativeOk = c => { const m = media.map[c]; return !!m && (m.e || media.exp) * 1000 > Date.now() && !failed.has(c); };
   const validCount = () => Object.keys(media.map).filter(nativeOk).length;
 
-  function setMode(m) { mode = m; document.body.classList.toggle('mode-native', m === 'native'); document.body.classList.toggle('mode-embed', m === 'embed' || m === 'direct'); }
+  function setMode(m) { mode = m; document.body.classList.toggle('mode-native', m === 'native'); document.body.classList.toggle('mode-embed', m === 'embed' || m === 'direct'); document.body.classList.toggle('mode-direct', m === 'direct'); }
 
   function rebuild(keepCode) {
     videos = all.filter(v => !trash[v.c] && !purged.has(v.c));
@@ -608,12 +620,18 @@
   function wake() { document.body.classList.remove('idle'); clearTimeout(idleT); idleT = setTimeout(() => { if (!$('settings').classList.contains('open')) document.body.classList.add('idle'); }, 3000); }
   document.addEventListener('mousemove', wake); document.addEventListener('mousedown', wake);
   document.addEventListener('wheel', wake, { passive: true }); document.addEventListener('touchstart', wake, { passive: true });
-  $('waker').addEventListener('click', () => { if (mode === 'native') video.paused ? video.play() : video.pause(); });
+  $('waker').addEventListener('click', e => {
+    if (mode === 'native') video.paused ? video.play() : video.pause();
+    if (mode === 'direct') { const r = $('tap').getBoundingClientRect(); if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) replay(); }
+  });
 
   $('btn-prev').onclick = () => show(idx - 1);
   $('btn-next').onclick = () => show(idx + 1);
   $('btn-next-unwatched').onclick = nextUnwatched;
   $('btn-play').onclick = () => video.paused ? video.play() : video.pause();
+  function replay() { const v = videos[idx]; if (mode !== 'direct' || !v || !nativeOk(v.c)) return; frame.src = 'about:blank'; setTimeout(() => { frame.src = media.map[v.c].u; }, 30); toast('↻ מההתחלה'); }
+  $('btn-replay').onclick = replay;
+  $('tap').addEventListener('click', replay);
   $('btn-mute').onclick = () => { settings.muted = !settings.muted; video.muted = settings.muted; save('settings', settings); renderInfo(); };
   $('btn-fit').onclick = () => { settings.auto = !settings.auto; save('settings', settings); layout(); renderInfo(); toast(settings.auto ? '✨ התאמה אוטומטית' : 'תצוגה מקורית'); };
   $('btn-zoom-in').onclick = () => tweak(+0.05, 0);
