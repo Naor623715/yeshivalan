@@ -186,7 +186,7 @@
 
     <div class="sep"></div>
 
-    <button id="btn-fit" title="התאמה אוטומטית למסך">🪄 אוטומטי</button>
+    <button id="btn-fit" title="התאמה אוטומטית למסך">✨ אוטומטי</button>
     <div id="zoom-group">
       <button class="icon" id="btn-zoom-out" title="הקטן">−</button>
       <span id="zoom-label">100%</span>
@@ -516,7 +516,7 @@
     if (up.classList.contains('busy')) return;
     clearTimeout(upT);
     if (document.documentElement.dataset.ybExt !== '1') {
-      upSet('err', '🧩 צריך להתקין תוסף', 'פעם אחת בלבד. <a href="install.html" style="color:#fff;text-decoration:underline">להוראות ההתקנה</a>');
+      upSet('err', '⚠️ צריך להתקין תוסף', 'פעם אחת בלבד. <a href="install.html" style="color:#fff;text-decoration:underline">להוראות ההתקנה</a>');
       upT = setTimeout(() => upSet('', '🔄 עדכן'), 12000);
       return;
     }
@@ -555,7 +555,7 @@
   $('btn-next-unwatched').onclick = nextUnwatched;
   $('btn-play').onclick = () => video.paused ? video.play() : video.pause();
   $('btn-mute').onclick = () => { settings.muted = !settings.muted; video.muted = settings.muted; save('settings', settings); renderInfo(); };
-  $('btn-fit').onclick = () => { settings.auto = !settings.auto; save('settings', settings); layout(); renderInfo(); toast(settings.auto ? '🪄 התאמה אוטומטית' : 'תצוגה מקורית'); };
+  $('btn-fit').onclick = () => { settings.auto = !settings.auto; save('settings', settings); layout(); renderInfo(); toast(settings.auto ? '✨ התאמה אוטומטית' : 'תצוגה מקורית'); };
   $('btn-zoom-in').onclick = () => tweak(+0.05, 0);
   $('btn-zoom-out').onclick = () => tweak(-0.05, 0);
   $('btn-up').onclick = () => tweak(0, -0.02);
