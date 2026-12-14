@@ -125,7 +125,23 @@
   #settings .hint { color: var(--muted); font-size: .85rem; margin-top: 4px; }
   #settings .check { display: flex; align-items: center; gap: 10px; margin-top: 14px; color: #fff; }
 
-  #empty { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; z-index: 20; font-size: 1.6rem; }
+  #empty { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; z-index: 5; font-size: 1.6rem;
+    pointer-events: none; text-align: center; line-height: 1.8; flex-direction: column; }
+  #btn-trash { position: relative; }
+  #trash-n { position: absolute; top: -6px; left: -6px; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px;
+    background: var(--primary); font-size: .75rem; font-weight: 700; line-height: 22px; display: none; }
+  #trash { position: fixed; inset: 0; z-index: 60; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.55); }
+  #trash.open { display: flex; }
+  #trash .panel { width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 40px); display: flex; flex-direction: column; padding: 24px; border-radius: 24px; }
+  #trash h2 { margin: 0 0 6px; }
+  #trash .hint { color: var(--muted); font-size: .9rem; margin-bottom: 14px; }
+  #trash-list { overflow: auto; display: flex; flex-direction: column; gap: 8px; min-height: 60px; }
+  #trash-list .item { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 14px; background: rgba(255,255,255,.05); }
+  #trash-list .thumb { width: 46px; height: 64px; border-radius: 8px; object-fit: cover; background: rgba(255,255,255,.08); flex: none; }
+  #trash-list .txt { flex: 1; display: flex; flex-direction: column; }
+  #trash-list .txt small { color: var(--muted); }
+  #trash-list .empty { color: var(--muted); text-align: center; padding: 24px; }
+  #trash .row { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
 </style>
 </head>
 <body class="mode-embed">
@@ -149,6 +165,7 @@
 
   <div id="topbar" class="ui">
     <button class="icon glass" id="btn-settings" title="הגדרות">⚙️</button>
+    <button class="icon glass" id="btn-trash" title="סל מחזור">🗑️<span id="trash-n"></span></button>
     <button class="icon glass" id="btn-fullscreen" title="מסך מלא">⛶</button>
     <a class="btn glass" id="btn-external" target="_blank" rel="noopener" title="פתח באינסטגרם">↗ אינסטגרם</a>
     <button class="glass" id="updater" title="מושך סרטונים חדשים וקישורי ניגון מהשיחה באינסטגרם">
@@ -187,6 +204,19 @@
 
   <div id="toast" class="glass"></div>
 
+  <div id="trash">
+    <div class="panel glass">
+      <h2>🗑️ סל מחזור</h2>
+      <div class="hint">סרטון שסיימתם לצפות בו (עברתם ממנו לסרטון אחר) נזרק לכאן אוטומטית, ונמחק לצמיתות אחרי 49 שעות.</div>
+      <div id="trash-list"></div>
+      <div class="row">
+        <button id="btn-trash-restore-all">↩ החזר הכל לרשימה</button>
+        <button id="btn-trash-empty">🔥 רוקן עכשיו</button>
+        <button id="btn-trash-close" class="on">סגור</button>
+      </div>
+    </div>
+  </div>
+
   <div id="settings">
     <div class="panel glass">
       <h2>⚙️ הגדרות</h2>
@@ -210,7 +240,6 @@
 
       <div class="row">
         <button id="btn-calib">🔲 הצג מסגרת זיהוי</button>
-        <button id="btn-reset-watched">🧹 אפס "נצפה"</button>
         <button id="btn-close-settings" class="on">שמור וסגור</button>
       </div>
     </div>
@@ -231,6 +260,11 @@
   let media = load('media', { exp: 0, map: {} });   // direct video links, imported from the Instagram tab; never in the repo
   const failed = new Set();                 // direct links that errored this session
   let videos = [], idx = 0, mode = 'embed';
+  // recycle bin: finished videos go to trash {code: time}; after 49h they are purged for good
+  const TRASH_MS = 49 * 3600 * 1000;
+  const trash = load('trash', {});
+  const purged = new Set(load('purged', []));
+  let all = [];                             // everything known (playlist = all minus trash/purged)
 
   const $ = id => document.getElementById(id);
   const frame = $('frame'), video = $('video'), stage = $('stage');
@@ -308,11 +342,40 @@
 
   function setMode(m) { mode = m; document.body.classList.toggle('mode-native', m === 'native'); document.body.classList.toggle('mode-embed', m === 'embed'); }
 
-  function show(i) {
-    if (!videos.length) return;
-    const prev = videos[idx];
-    if (prev && i !== idx) markWatched(prev.c);
-    idx = (i + videos.length) % videos.length;
+  function rebuild(keepCode) {
+    videos = all.filter(v => !trash[v.c] && !purged.has(v.c));
+    const k = keepCode ? videos.findIndex(v => v.c === keepCode) : -1;
+    idx = k >= 0 ? k : Math.min(idx, Math.max(0, videos.length - 1));
+    $('total').textContent = videos.length; $('index-input').max = videos.length;
+    const n = Object.keys(trash).length;
+    $('trash-n').textContent = n; $('trash-n').style.display = n ? 'block' : 'none';
+    if ($('trash').classList.contains('open')) renderTrash();
+  }
+  function toTrash(code) { trash[code] = Date.now(); save('trash', trash); }
+  function purgeOld() {
+    let changed = false;
+    for (const [c, t] of Object.entries(trash)) if (Date.now() - t > TRASH_MS) { purged.add(c); delete trash[c]; changed = true; }
+    if (changed) { save('trash', trash); save('purged', [...purged]); rebuild(videos[idx] && videos[idx].c); }
+  }
+  function showEmpty() {
+    video.pause(); video.removeAttribute('src'); video.load(); frame.removeAttribute('src');
+    document.body.classList.add('all-done');
+    $('empty').style.display = 'flex';
+    $('empty').innerHTML = 'ראיתם הכל 🎉<br><small style="opacity:.7">סרטונים חדשים: "🔄 עדכן" בפינה · צפייה חוזרת: 🗑️ סל מחזור</small>';
+    $('sender').textContent = 'אין סרטונים בתור'; $('meta').textContent = ''; $('index-input').value = 0;
+  }
+
+  function show(i, opts = {}) {
+    if (!videos.length) return showEmpty();
+    document.body.classList.remove('all-done'); $('empty').style.display = 'none';
+    const n = videos.length, target = videos[((i % n) + n) % n], prev = videos[idx];
+    if (prev && i !== idx && !opts.keep) {
+      markWatched(prev.c);
+      if (prev.c === target.c) { toTrash(prev.c); rebuild(); return showEmpty(); }   // that was the last one
+      toTrash(prev.c);
+      rebuild(target.c);
+      toast('🗑️ הסרטון הקודם עבר לסל המחזור');
+    } else idx = videos.indexOf(target);
     const v = videos[idx];
     if (nativeOk(v.c)) {
       setMode('native');
@@ -327,7 +390,7 @@
     }
     $('btn-external').href = `https://www.instagram.com/reel/${v.c}/`;
     $('index-input').value = idx + 1;
-    save('index', idx);
+    save('cur', v.c);
     layout();
     renderInfo();
   }
@@ -346,13 +409,13 @@
   $('seek').addEventListener('click', e => { const r = e.currentTarget.getBoundingClientRect(); if (video.duration) video.currentTime = (e.clientX - r.left) / r.width * video.duration; });
 
   function renderInfo() {
-    const v = videos[idx];
+    const v = videos[idx]; if (!v) return;
     $('sender').innerHTML = v.f ? `נשלח ע״י <span class="who-${v.f}">${NAMES[v.f]}</span>` : 'שולח לא ידוע';
     const seen = watched.has(v.c) ? '✓ נצפה' : '● חדש';
     $('meta').textContent = seen + (mode === 'native' ? ' · נגן ישיר' : ' · חלון אינסטגרם');
-    const done = videos.filter(x => watched.has(x.c)).length;
-    $('progress').firstElementChild.style.width = (done / videos.length * 100) + '%';
-    $('progress').title = `נצפו ${done} מתוך ${videos.length}`;
+    const done = all.length - videos.length;
+    $('progress').firstElementChild.style.width = (done / Math.max(1, all.length) * 100) + '%';
+    $('progress').title = `נצפו ${done} מתוך ${all.length}`;
     $('btn-fit').classList.toggle('on', settings.auto);
     $('btn-mute').textContent = settings.muted ? '🔇' : '🔊';
     const s = shared[v.c] || [];
@@ -361,6 +424,7 @@
   }
 
   function nextUnwatched() {
+    if (!videos.length) return;
     for (let k = 1; k <= videos.length; k++) {
       const j = (idx + k) % videos.length;
       if (!watched.has(videos[j].c)) return show(j);
@@ -399,15 +463,17 @@
     media = { exp: 0, map: Object.assign({}, media.map, map) };
     save('media', media); failed.clear();
     // new reels found in the chat: kept in this browser until Claude folds them into videos.json
-    const have = new Set(videos.map(v => v.c));
+    const have = new Set(all.map(v => v.c));
     const add = (data.extras || []).filter(x => x && x.c && !have.has(x.c));
+    const wasEmpty = !videos.length;
     if (add.length) {
       const extras = load('extras', []).filter(x => !add.some(a => a.c === x.c)).concat(add);
       save('extras', extras);
-      videos.push(...add);
-      $('total').textContent = videos.length; $('index-input').max = videos.length;
+      all.push(...add);
+      rebuild(videos[idx] && videos[idx].c);
+      if (wasEmpty) idx = 0;
     }
-    if (mode !== 'native' || !video.currentTime) show(idx);    // don't interrupt a video that is already playing
+    if (wasEmpty || mode !== 'native' || !video.currentTime) show(idx, { keep: true });    // don't interrupt a video that is already playing
     return { n: Object.keys(map).length, added: add.length };
   }
   window.addEventListener('message', e => {
@@ -499,7 +565,48 @@
     save('settings', settings); $('settings').classList.remove('open'); layout();
   };
   $('btn-calib').onclick = () => document.body.classList.toggle('calib');
-  $('btn-reset-watched').onclick = () => { if (confirm('לאפס את כל הסימונים של "נצפה"?')) { watched.clear(); save('watched', []); renderInfo(); } };
+  // ---------- recycle bin panel ----------
+  const ago = ms => { const h = Math.floor(ms / 3600000); return h >= 1 ? `${h} שעות` : `${Math.max(1, Math.round(ms / 60000))} דקות`; };
+  function renderTrash() {
+    const list = $('trash-list'); list.innerHTML = '';
+    const items = Object.entries(trash).sort((a, b) => b[1] - a[1]);
+    if (!items.length) { list.innerHTML = '<div class="empty">הסל ריק</div>'; return; }
+    const byCode = new Map(all.map((v, k) => [v.c, [v, k]]));
+    for (const [c, t] of items) {
+      const [v, k] = byCode.get(c) || [{ c }, -1];
+      const row = document.createElement('div'); row.className = 'item';
+      const left = TRASH_MS - (Date.now() - t);
+      row.innerHTML = `<img class="thumb" alt="" src="https://www.instagram.com/p/${c}/media/?size=t" onerror="this.remove()">
+        <div class="txt"><b>${k >= 0 ? '#' + (k + 1) + ' · ' : ''}${v.f ? 'נשלח ע״י ' + NAMES[v.f] : 'שולח לא ידוע'}</b>
+        <small>נצפה לפני ${ago(Date.now() - t)} · נמחק בעוד ${ago(Math.max(0, left))}</small></div>`;
+      const back = document.createElement('button'); back.textContent = '↩ החזר';
+      back.onclick = () => restore(c, false);
+      const play = document.createElement('button'); play.textContent = '▶ נגן'; play.className = 'on';
+      play.onclick = () => restore(c, true);
+      row.append(back, play); list.appendChild(row);
+    }
+  }
+  function restore(c, play) {
+    const cur = videos[idx] && videos[idx].c, wasEmpty = !videos.length;
+    delete trash[c]; watched.delete(c); save('trash', trash); save('watched', [...watched]);
+    rebuild(play ? c : cur);
+    if (play) { $('trash').classList.remove('open'); show(idx, { keep: true }); }
+    else if (wasEmpty) show(0, { keep: true });
+    else renderInfo();
+  }
+  $('btn-trash').onclick = () => { renderTrash(); $('trash').classList.add('open'); };
+  $('btn-trash-close').onclick = () => $('trash').classList.remove('open');
+  $('trash').addEventListener('click', e => { if (e.target.id === 'trash') $('trash').classList.remove('open'); });
+  $('btn-trash-restore-all').onclick = () => { const wasEmpty = !videos.length, cur = videos[idx] && videos[idx].c;
+    for (const c of Object.keys(trash)) { delete trash[c]; watched.delete(c); }
+    save('trash', trash); save('watched', [...watched]); rebuild(cur); if (wasEmpty) show(0, { keep: true }); else renderInfo(); };
+  $('btn-trash-empty').onclick = () => {
+    const n = Object.keys(trash).length; if (!n) return;
+    if (!confirm(`למחוק לצמיתות ${n} סרטונים מהסל? אי אפשר לבטל.`)) return;
+    for (const c of Object.keys(trash)) { purged.add(c); delete trash[c]; }
+    save('trash', trash); save('purged', [...purged]); rebuild(videos[idx] && videos[idx].c); renderInfo();
+  };
+  setInterval(purgeOld, 10 * 60 * 1000);
   $('settings').addEventListener('click', e => { if (e.target.id === 'settings') $('btn-close-settings').click(); });
 
   document.addEventListener('keydown', e => {
@@ -514,19 +621,21 @@
   // ---------- boot ----------
   fetch('videos.json', { cache: 'no-cache' }).then(r => r.json()).then(data => {
     rawList = data.videos || [];
-    videos = (data.videos || []).filter(v => !v.x);   // x: removed from Instagram
+    all = (data.videos || []).filter(v => !v.x);      // x: removed from Instagram
     const have = new Set((data.videos || []).map(v => v.c));
     const extras = load('extras', []).filter(x => !have.has(x.c));
     save('extras', extras);                            // drop ones that are now in videos.json
-    videos.push(...extras);
-    $('total').textContent = videos.length;
-    $('index-input').max = videos.length;
-    if (!videos.length) { $('empty').style.display = 'flex'; $('empty').textContent = 'אין סרטונים ברשימה'; return; }
-    let start = load('index', null);
-    if (start === null || start >= videos.length) {
-      start = videos.findIndex(v => !watched.has(v.c)); if (start < 0) start = 0;
+    all.push(...extras);
+    if (!load('trashInit', false)) {                   // one-time: everything already watched goes to the bin
+      const now = Date.now();
+      all.forEach(v => { if (watched.has(v.c) && !trash[v.c] && !purged.has(v.c)) trash[v.c] = now; });
+      save('trash', trash); save('trashInit', true);
     }
-    show(start); wake();
+    purgeOld();
+    rebuild(load('cur', null));
+    wake();
+    if (!videos.length) return showEmpty();
+    show(idx, { keep: true });
   }).catch(() => { $('empty').style.display = 'flex'; $('empty').textContent = 'שגיאה בטעינת הרשימה'; });
 })();
 </script>
