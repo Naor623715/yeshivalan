@@ -54,6 +54,8 @@
   body.idle .ui { opacity: 0; pointer-events: none; }
   body.idle #controls { transform: translateX(-50%) translateY(24px); }
   body.idle { cursor: none; }
+  #waker { position: fixed; inset: 0; z-index: 9; display: none; }
+  body.idle #waker { display: block; }
 
   #controls { position: fixed; bottom: 28px; left: 50%; transform: translateX(-50%);
     display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-radius: 26px; }
@@ -150,6 +152,7 @@
       sandbox="allow-scripts allow-same-origin allow-presentation"></iframe>
     <video id="video" playsinline preload="auto"></video>
     <div id="curtain"></div>
+    <div id="waker"></div>
     <div id="glow"></div>
     <div id="seek"><i></i></div>
     <div id="big-play">▶</div>
@@ -386,7 +389,7 @@
 
   function show(i, opts = {}) {
     if (!videos.length) return showEmpty();
-    document.body.classList.remove('all-done'); $('empty').style.display = 'none';
+    document.body.classList.remove('all-done'); $('empty').style.display = 'none'; clearTimeout(waitT);
     const n = videos.length, target = videos[((i % n) + n) % n], prev = videos[idx];
     if (prev && i !== idx && !opts.keep) {
       markWatched(prev.c);
@@ -402,17 +405,58 @@
       video.muted = settings.muted;
       video.src = media.map[v.c].u;
       video.play().catch(() => document.body.classList.add('paused'));
+    } else if (canFetch(v) && !opts.embed) {
+      setMode('wait');
+      video.pause(); video.removeAttribute('src'); video.load(); frame.removeAttribute('src');
+      $('empty').style.display = 'flex'; $('empty').innerHTML = '⏳ טוען את הסרטון…';
+      const code = v.c;
+      fetchLinks(code);
+      clearTimeout(waitT);
+      waitT = setTimeout(() => { if (videos[idx] && videos[idx].c === code && mode === 'wait') show(idx, { keep: true, embed: true }); }, 15000);
     } else {
       setMode('embed');
       video.pause(); video.removeAttribute('src'); video.load();
       frame.src = `https://www.instagram.com/reel/${v.c}/embed/?autoplay=1`;
     }
+    if (mode === 'native') fetchLinks();          // quietly prepare the next videos
     $('btn-external').href = `https://www.instagram.com/reel/${v.c}/`;
     $('index-input').value = idx + 1;
     save('cur', v.c);
     layout();
     renderInfo();
   }
+  // ---------- on-demand direct links through the extension ----------
+  const noLink = new Set();                  // photos / removed: no point asking again this session
+  let linkBusy = false, linkReq = 0, waitT, lastCodes = [];
+  const hasExt = () => document.documentElement.dataset.ybExt === '1';
+  const canFetch = v => hasExt() && !v.p && !noLink.has(v.c);
+  function fetchLinks(first) {
+    if (linkBusy || !hasExt()) return;
+    const codes = first ? [first] : [];
+    for (let k = 0; k < 12 && codes.length < 8; k++) {
+      const v = videos[(idx + k) % Math.max(1, videos.length)];
+      if (v && !nativeOk(v.c) && canFetch(v) && !codes.includes(v.c)) codes.push(v.c);
+    }
+    if (!codes.length) return;
+    linkBusy = true; lastCodes = codes;
+    window.postMessage({ yb: 'links', req: ++linkReq, codes }, location.origin);
+    setTimeout(() => { linkBusy = false; }, 40000);
+  }
+  window.addEventListener('message', e => {
+    const d = e.data;
+    if (e.source !== window || !d || d.from !== 'yb-ext' || d.yb !== 'links') return;
+    linkBusy = false;
+    Object.assign(media.map, d.map || {}); save('media', media);
+    Object.keys(d.map || {}).forEach(c => failed.delete(c));
+    (d.bad || []).forEach(c => noLink.add(c));
+    const v = videos[idx];
+    if (v && mode === 'wait') {
+      if (nativeOk(v.c)) show(idx, { keep: true });
+      else if (!d.err && !lastCodes.includes(v.c)) fetchLinks(v.c);     // that answer was for other videos
+      else { if (d.err) toast('⚠️ ' + (d.err === 'x' ? 'התוסף לא הגיב, צריך לרענן אותו' : d.err)); show(idx, { keep: true, embed: true }); }
+    }
+  });
+
   function markWatched(code) { watched.add(code); save('watched', [...watched]); }
 
   video.addEventListener('loadedmetadata', layout);
@@ -549,6 +593,8 @@
   let idleT;
   function wake() { document.body.classList.remove('idle'); clearTimeout(idleT); idleT = setTimeout(() => { if (!$('settings').classList.contains('open')) document.body.classList.add('idle'); }, 3000); }
   document.addEventListener('mousemove', wake); document.addEventListener('mousedown', wake);
+  document.addEventListener('wheel', wake, { passive: true }); document.addEventListener('touchstart', wake, { passive: true });
+  $('waker').addEventListener('click', () => { if (mode === 'native') video.paused ? video.play() : video.pause(); });
 
   $('btn-prev').onclick = () => show(idx - 1);
   $('btn-next').onclick = () => show(idx + 1);
@@ -629,11 +675,16 @@
   $('settings').addEventListener('click', e => { if (e.target.id === 'settings') $('btn-close-settings').click(); });
 
   document.addEventListener('keydown', e => {
-    if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
-    if (e.key === 'ArrowLeft') show(idx + 1);
-    if (e.key === 'ArrowRight') show(idx - 1);
+    wake();
+    const t = e.target;
+    if (t.tagName === 'SELECT' || (t.tagName === 'INPUT' && t.id !== 'index-input')) return;
+    if (/^Arrow(Left|Right)$/.test(e.key) || e.key === ' ') { e.preventDefault(); if (t.blur) t.blur(); }
+    if (e.key === 'ArrowLeft' || e.key === 'PageDown') show(idx + 1);
+    if (e.key === 'ArrowRight' || e.key === 'PageUp') show(idx - 1);
     if (e.key === ' ' && mode === 'native') { e.preventDefault(); video.paused ? video.play() : video.pause(); }
   });
+  // a click inside the Instagram window moves keyboard focus into it; take it back so the arrows keep working
+  window.addEventListener('blur', () => setTimeout(() => { if (document.activeElement === frame) { frame.blur(); window.focus(); } }, 50));
   window.addEventListener('resize', layout);
   document.addEventListener('fullscreenchange', () => setTimeout(layout, 100));
 

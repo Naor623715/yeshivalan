@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ישיבאלן – עדכון אוטומטי",
-  "version": "1.0",
+  "version": "1.1",
   "description": "מעדכן את נגן ישיבאלן מהשיחה באינסטגרם: סרטונים חדשים וקישורי ניגון, בלחיצה אחת מתוך הנגן.",
   "permissions": ["scripting", "tabs", "storage"],
   "host_permissions": ["https://www.instagram.com/*", "https://*.cdninstagram.com/*", "https://*.fbcdn.net/*"],

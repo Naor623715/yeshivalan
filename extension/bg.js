@@ -11,6 +11,36 @@ chrome.runtime.onConnect.addListener(port => {
     if (m.cmd === 'start') run(port, m.seed).catch(e => send(port, { yb: 'error', text: String(e && e.message || e) }));
   });
 });
+chrome.runtime.onMessage.addListener((m, _s, reply) => {
+  if (m && m.cmd === 'links') { links(m.codes).then(reply, e => reply({ map: {}, bad: [], err: String(e && e.message || e) })); return true; }
+});
+
+// ---- on-demand links: uses any open Instagram tab, or a quiet background one that closes after 3 idle minutes ----
+let helper = null, helperT;
+async function igTab() {
+  const tabs = await chrome.tabs.query({ url: 'https://www.instagram.com/*' });
+  const t = tabs.find(t => t.status === 'complete') || tabs[0];
+  if (t) { await waitComplete(t.id); return t; }
+  if (helper) { try { const h = await chrome.tabs.get(helper); await waitComplete(h.id); return h; } catch (e) { helper = null; } }
+  const h = await chrome.tabs.create({ url: 'https://www.instagram.com/accounts/edit/', active: false, index: 9999 });
+  helper = h.id; await waitComplete(h.id);
+  return h;
+}
+async function links(codes) {
+  codes = (codes || []).slice(0, 24);
+  const tab = await igTab();
+  clearTimeout(helperT);
+  helperT = setTimeout(() => { if (helper) chrome.tabs.remove(helper).catch(() => {}); helper = null; }, 3 * 60000);
+  const map = {}, bad = [];
+  for (let i = 0; i < codes.length; i += 6) {
+    const [r] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: stepFetch, args: [codes.slice(i, i + 6)] });
+    for (const [c, x] of Object.entries((r && r.result) || {})) {
+      if (x.m) map[c] = x.m; else if (x.s === 200 || x.t === 'x') bad.push(c);
+      if (x.s === 401 || x.s === 403) throw new Error('צריך להתחבר לאינסטגרם בכרום');
+    }
+  }
+  return { map, bad };
+}
 const send = (port, m) => { try { port.postMessage(m); } catch (e) {} };
 
 function waitComplete(tabId) {
