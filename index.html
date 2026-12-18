@@ -41,10 +41,20 @@
   body.mode-native #seek { display: block; }
   #seek > i { display: block; height: 100%; width: 0; background: var(--primary); }
   body.idle #seek { opacity: 0; }
-  #big-play { position: absolute; z-index: 4; width: 110px; height: 110px; border-radius: 50%; display: none;
-    align-items: center; justify-content: center; font-size: 3rem; pointer-events: none;
-    background: rgba(0,0,0,.45); border: 2px solid rgba(255,255,255,.5); transform: translate(-50%,-50%); }
-  body.mode-native.paused #big-play { display: flex; }
+  #big-play { position: absolute; z-index: 8; width: 130px; height: 130px; border-radius: 50%; display: none;
+    align-items: center; justify-content: center; font-size: 3.4rem; cursor: pointer; padding-left: 10px;
+    background: rgba(0,0,0,.55); border: 3px solid rgba(255,255,255,.7); transform: translate(-50%,-50%);
+    box-shadow: 0 0 40px rgba(0,0,0,.6); transition: transform .15s; }
+  #big-play:hover { transform: translate(-50%,-50%) scale(1.08); }
+  body.mode-native.paused:not(.loading) #big-play { display: flex; }
+  #spinner { position: absolute; z-index: 8; width: 64px; height: 64px; border-radius: 50%; display: none; pointer-events: none;
+    border: 6px solid rgba(255,255,255,.2); border-top-color: var(--primary); transform: translate(-50%,-50%);
+    animation: spin 0.9s linear infinite; }
+  @keyframes spin { to { transform: translate(-50%,-50%) rotate(360deg); } }
+  body.mode-native.loading #spinner { display: block; }
+  #unmute { position: absolute; z-index: 8; display: none; transform: translateX(-50%); font-size: 1.2rem; font-weight: 700;
+    background: var(--primary); border-color: var(--primary); box-shadow: 0 6px 24px rgba(225,48,108,.5); }
+  body.mode-native.automuted #unmute { display: inline-flex; }
 
   /* ---------- floating UI ---------- */
   .glass { background: var(--glass); border: 1px solid var(--border);
@@ -56,12 +66,6 @@
   body.idle { cursor: none; }
   #waker { position: fixed; inset: 0; z-index: 9; display: none; }
   body.idle #waker { display: block; }
-  /* direct mode: the video is a cross-site page that ignores clicks on the picture, so clicks there restart it;
-     the strip at its bottom is left free for the video's own play/pause/seek bar */
-  #tap { position: absolute; z-index: 3; display: none; cursor: pointer; }
-  body.mode-direct #tap { display: block; }
-  .direct-only { display: none; }
-  body.mode-direct .direct-only { display: inline-flex; }
 
   #controls { position: fixed; bottom: 28px; left: 50%; transform: translateX(-50%);
     display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-radius: 26px; }
@@ -159,10 +163,11 @@
     <video id="video" playsinline preload="auto"></video>
     <div id="curtain"></div>
     <div id="waker"></div>
-    <div id="tap" title="נגן שוב מההתחלה"></div>
     <div id="glow"></div>
     <div id="seek"><i></i></div>
-    <div id="big-play">▶</div>
+    <div id="big-play" title="נגן">▶</div>
+    <div id="spinner"></div>
+    <button id="unmute">🔊 לחץ להפעלת הסאונד</button>
     <div id="calib-box"></div>
   </div>
   <div id="empty">טוען רשימה…</div>
@@ -192,7 +197,6 @@
     <button class="big" id="btn-next" title="הבא">⏭</button>
     <button id="btn-next-unwatched" title="קפוץ לסרטון הבא שלא נצפה">⏩ חדש הבא</button>
     <button class="icon native-only" id="btn-play" title="נגן / השהה">⏯</button>
-    <button class="icon direct-only" id="btn-replay" title="נגן שוב מההתחלה">↻</button>
     <button class="icon native-only" id="btn-mute" title="השתק">🔊</button>
 
     <div class="sep"></div>
@@ -320,6 +324,8 @@
     for (const el of [$('glow'), $('calib-box')]) Object.assign(el.style, { left: L + 'px', top: T + 'px', width: (R - L) + 'px', height: (B - T) + 'px' });
     Object.assign($('seek').style, { left: L + 'px', width: (R - L) + 'px', top: (B - 6) + 'px' });
     Object.assign($('big-play').style, { left: (L + R) / 2 + 'px', top: (T + B) / 2 + 'px' });
+    Object.assign($('spinner').style, { left: (L + R) / 2 + 'px', top: (T + B) / 2 + 'px' });
+    Object.assign($('unmute').style, { left: (L + R) / 2 + 'px', top: Math.max(T + 20, B - 140) + 'px' });
   }
 
   // ---------- geometry: Instagram embed ----------
@@ -344,7 +350,7 @@
 
   // ---------- geometry: native <video> ----------
   // The poster may be Instagram's 9:16 padding of a wider video; map its band onto the real frame.
-  function layoutNative(v, m, adj, el = video) {
+  function layoutNative(v, m, adj) {
     const SW = stage.clientWidth, SH = stage.clientHeight;
     const vw = m.w || video.videoWidth || 9, vh = m.h || video.videoHeight || 16;
     const real = vw / vh, pa = v.ar || real;
@@ -357,11 +363,7 @@
     const cw = vw, ch = (b[1] - b[0]) * vh, cy = b[0] * vh;
     const s = Math.min(SW / cw, SH / ch) * adj.z;
     const left = (SW - cw * s) / 2, top = (SH - ch * s) / 2 - cy * s + adj.dy * SH;
-    Object.assign(el.style, { width: vw * s + 'px', height: vh * s + 'px', left: left + 'px', top: top + 'px' });
-    if (el === frame) {                           // click layer over the picture, ending 60px above the video's own control bar
-      const SH2 = stage.clientHeight, T = Math.max(0, top + cy * s), B = Math.min(SH2, top + cy * s + ch * s, top + vh * s - 60);
-      Object.assign($('tap').style, { left: Math.max(0, left) + 'px', width: Math.min(SW, cw * s) + 'px', top: T + 'px', height: Math.max(0, B - T) + 'px' });
-    }
+    Object.assign(video.style, { width: vw * s + 'px', height: vh * s + 'px', left: left + 'px', top: top + 'px' });
     setHole({ left, top: top + cy * s, width: cw * s, height: ch * s });
   }
 
@@ -369,7 +371,6 @@
     const v = videos[idx]; if (!v) return;
     const adj = adjust[v.c] || { z: 1, dy: 0 };
     if (mode === 'native') layoutNative(v, media.map[v.c], adj);
-    else if (mode === 'direct') layoutNative(v, media.map[v.c], adj, frame);
     else layoutEmbed(v, adj);
     $('zoom-label').textContent = Math.round(adj.z * 100) + '%';
   }
@@ -379,7 +380,7 @@
   const nativeOk = c => { const m = media.map[c]; return !!m && (m.e || media.exp) * 1000 > Date.now() && !failed.has(c); };
   const validCount = () => Object.keys(media.map).filter(nativeOk).length;
 
-  function setMode(m) { mode = m; document.body.classList.toggle('mode-native', m === 'native'); document.body.classList.toggle('mode-embed', m === 'embed' || m === 'direct'); document.body.classList.toggle('mode-direct', m === 'direct'); }
+  function setMode(m) { mode = m; document.body.classList.toggle('mode-native', m === 'native'); document.body.classList.toggle('mode-embed', m === 'embed'); if (m !== 'native') document.body.classList.remove('loading', 'automuted'); }
 
   function rebuild(keepCode) {
     videos = all.filter(v => !trash[v.c] && !purged.has(v.c));
@@ -405,10 +406,14 @@
     $('sender').textContent = 'אין סרטונים בתור'; $('meta').textContent = ''; $('index-input').value = 0;
   }
 
+  // Instagram's regional video servers forbid <video> on other sites (Cross-Origin-Resource-Policy);
+  // the same signed file served from these hosts has no such rule. The last host that worked is tried first.
   const HOSTS = ['video.xx.fbcdn.net', 'scontent.cdninstagram.com'];
-  let hostTry = 0;
+  let hostTry = 0, hostFirst = Math.max(0, HOSTS.indexOf(load('host', HOSTS[0]))), watchdog;
+  const hostAt = k => HOSTS[(hostFirst + k) % HOSTS.length];
   function show(i, opts = {}) {
     if (!opts.retry) hostTry = 0;
+    clearTimeout(watchdog);
     if (!videos.length) return showEmpty();
     document.body.classList.remove('all-done'); $('empty').style.display = 'none'; clearTimeout(waitT);
     const n = videos.length, target = videos[((i % n) + n) % n], prev = videos[idx];
@@ -420,20 +425,19 @@
       toast('📦 הסרטון הקודם עבר לארכיון');
     } else idx = videos.indexOf(target);
     const v = videos[idx];
-    if (nativeOk(v.c) && hostTry < HOSTS.length) {
-      // Instagram's regional video servers forbid <video> on other sites (Cross-Origin-Resource-Policy);
-      // the same signed file served from these hosts has no such rule
+    if (nativeOk(v.c) && hostTry < HOSTS.length + 1) {     // each host, plus one more try (most stalls are momentary)
       setMode('native');
       frame.removeAttribute('src');
+      document.body.classList.add('loading'); document.body.classList.remove('automuted');
       video.muted = settings.muted;
-      const u = new URL(media.map[v.c].u); u.host = HOSTS[hostTry];
-      video.src = u.toString();
-      video.play().catch(() => document.body.classList.add('paused'));
-    } else if (nativeOk(v.c)) {
-      // last resort: the file opened as its own page inside the frame (plays, but only with its own ▶ button)
-      setMode('direct');
-      video.pause(); video.removeAttribute('src'); video.load();
-      frame.src = media.map[v.c].u;
+      video.src = srcFor(v.c, hostAt(hostTry));
+      startPlay();
+      // a link that never starts loading counts as broken: move on instead of sitting on a black screen
+      watchdog = setTimeout(() => { if (mode === 'native' && video.readyState < 1) failHost(); }, 12000);
+      preloadNext();
+    } else if (nativeOk(v.c)) {                   // no host could play it: Instagram's own window
+      failed.add(v.c); show(idx, { keep: true });
+      return;
     } else if (canFetch(v) && !opts.embed) {
       setMode('wait');
       video.pause(); video.removeAttribute('src'); video.load(); frame.removeAttribute('src');
@@ -447,7 +451,7 @@
       video.pause(); video.removeAttribute('src'); video.load();
       frame.src = `https://www.instagram.com/reel/${v.c}/embed/?autoplay=1`;
     }
-    if (mode === 'direct' || mode === 'native') fetchLinks();          // quietly prepare the next videos
+    if (mode === 'native') fetchLinks();          // quietly prepare the next videos
     $('btn-external').href = `https://www.instagram.com/reel/${v.c}/`;
     $('index-input').value = idx + 1;
     save('cur', v.c);
@@ -475,8 +479,8 @@
     const d = e.data;
     if (e.source !== window || !d || d.from !== 'yb-ext' || d.yb !== 'links') return;
     linkBusy = false;
-    Object.assign(media.map, d.map || {}); save('media', media);
-    Object.keys(d.map || {}).forEach(c => failed.delete(c));
+    for (const [c, m] of Object.entries(d.map || {})) { if (!media.map[c] || media.map[c].u !== m.u) failed.delete(c); media.map[c] = m; }
+    save('media', media);
     (d.bad || []).forEach(c => noLink.add(c));
     const v = videos[idx];
     if (v && mode === 'wait') {
@@ -488,23 +492,55 @@
 
   function markWatched(code) { watched.add(code); save('watched', [...watched]); }
 
+  const srcFor = (c, host) => { const u = new URL(media.map[c].u); u.host = host; return u.toString(); };
+  // play with sound; if the browser refuses (no click on the page yet), play muted and offer a big "sound" button
+  function startPlay() {
+    video.play().catch(err => {
+      if (mode !== 'native' || !err || err.name !== 'NotAllowedError') return;
+      video.muted = true;
+      video.play().then(() => document.body.classList.add('automuted')).catch(() => document.body.classList.add('paused'));
+    });
+  }
+  function unmute() { document.body.classList.remove('automuted'); video.muted = settings.muted; if (video.paused) video.play().catch(() => {}); }
+  function togglePlay() {
+    if (mode !== 'native') return;
+    if (document.body.classList.contains('automuted')) return unmute();
+    if (video.paused || video.ended) video.play().catch(() => {}); else video.pause();
+  }
+  function failHost() {
+    const v = videos[idx]; if (!v || mode !== 'native') return;
+    clearTimeout(watchdog); hostTry++; show(idx, { keep: true, retry: true });
+  }
+  // warm up the next video so switching is instant
+  const pre = document.createElement('video'); pre.muted = true; pre.preload = 'auto';
+  function preloadNext() {
+    const n = videos[(idx + 1) % Math.max(1, videos.length)];
+    if (n && nativeOk(n.c) && videos.length > 1) { const s = srcFor(n.c, hostAt(0)); if (pre.src !== s) pre.src = s; }
+  }
+
   video.addEventListener('loadedmetadata', layout);
+  video.addEventListener('loadeddata', () => { clearTimeout(watchdog); if (hostTry) { hostFirst = (hostFirst + hostTry) % HOSTS.length; hostTry = 0; save('host', HOSTS[hostFirst]); } });
+  video.addEventListener('waiting', () => document.body.classList.add('loading'));
+  video.addEventListener('playing', () => document.body.classList.remove('loading', 'paused'));
+  video.addEventListener('canplay', () => document.body.classList.remove('loading'));
   video.addEventListener('play', () => document.body.classList.remove('paused'));
   video.addEventListener('pause', () => document.body.classList.add('paused'));
-  video.addEventListener('ended', () => { if (settings.autoNext) show(idx + 1); else { video.currentTime = 0; video.play(); } });
-  video.addEventListener('error', () => {           // blocked on this host: try the next one, then the frame
-    const v = videos[idx]; if (!v || mode !== 'native' || !video.getAttribute('src')) return;
-    hostTry++; show(idx, { keep: true, retry: true });
+  video.addEventListener('ended', () => { if (settings.autoNext) show(idx + 1); else { video.currentTime = 0; video.play().catch(() => {}); } });
+  video.addEventListener('error', () => {           // blocked on this host: try the next one, then Instagram's window
+    if (!video.getAttribute('src')) return;
+    failHost();
   });
   video.addEventListener('timeupdate', () => { if (video.duration) $('seek').firstElementChild.style.width = (video.currentTime / video.duration * 100) + '%'; });
-  video.addEventListener('click', () => video.paused ? video.play() : video.pause());
+  video.addEventListener('click', togglePlay);
+  $('big-play').addEventListener('click', togglePlay);
+  $('unmute').addEventListener('click', e => { e.stopPropagation(); unmute(); });
   $('seek').addEventListener('click', e => { const r = e.currentTarget.getBoundingClientRect(); if (video.duration) video.currentTime = (e.clientX - r.left) / r.width * video.duration; });
 
   function renderInfo() {
     const v = videos[idx]; if (!v) return;
     $('sender').innerHTML = v.f ? `נשלח ע״י <span class="who-${v.f}">${NAMES[v.f]}</span>` : 'שולח לא ידוע';
     const seen = watched.has(v.c) ? '✓ נצפה' : '● חדש';
-    $('meta').textContent = seen + (mode === 'native' || mode === 'direct' ? ' · נגן ישיר' : ' · חלון אינסטגרם');
+    $('meta').textContent = seen + (mode === 'native' ? ' · נגן ישיר' : mode === 'wait' ? ' · טוען…' : ' · חלון אינסטגרם');
     const done = all.length - videos.length;
     $('progress').firstElementChild.style.width = (done / Math.max(1, all.length) * 100) + '%';
     $('progress').title = `נצפו ${done} מתוך ${all.length}`;
@@ -631,19 +667,17 @@
   function wake() { document.body.classList.remove('idle'); clearTimeout(idleT); idleT = setTimeout(() => { if (!$('settings').classList.contains('open')) document.body.classList.add('idle'); }, 3000); }
   document.addEventListener('mousemove', wake); document.addEventListener('mousedown', wake);
   document.addEventListener('wheel', wake, { passive: true }); document.addEventListener('touchstart', wake, { passive: true });
+  // while the controls are hidden this layer takes the first click: on the picture it plays / pauses, elsewhere it only wakes the controls
   $('waker').addEventListener('click', e => {
-    if (mode === 'native') video.paused ? video.play() : video.pause();
-    if (mode === 'direct') { const r = $('tap').getBoundingClientRect(); if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) replay(); }
+    const r = video.getBoundingClientRect();
+    if (mode === 'native' && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) togglePlay();
   });
 
   $('btn-prev').onclick = () => show(idx - 1);
   $('btn-next').onclick = () => show(idx + 1);
   $('btn-next-unwatched').onclick = nextUnwatched;
-  $('btn-play').onclick = () => video.paused ? video.play() : video.pause();
-  function replay() { const v = videos[idx]; if (mode !== 'direct' || !v || !nativeOk(v.c)) return; frame.src = 'about:blank'; setTimeout(() => { frame.src = media.map[v.c].u; }, 30); toast('↻ מההתחלה'); }
-  $('btn-replay').onclick = replay;
-  $('tap').addEventListener('click', replay);
-  $('btn-mute').onclick = () => { settings.muted = !settings.muted; video.muted = settings.muted; save('settings', settings); renderInfo(); };
+  $('btn-play').onclick = togglePlay;
+  $('btn-mute').onclick = () => { document.body.classList.remove('automuted'); settings.muted = !settings.muted; video.muted = settings.muted; save('settings', settings); renderInfo(); };
   $('btn-fit').onclick = () => { settings.auto = !settings.auto; save('settings', settings); layout(); renderInfo(); toast(settings.auto ? '✨ התאמה אוטומטית' : 'תצוגה מקורית'); };
   $('btn-zoom-in').onclick = () => tweak(+0.05, 0);
   $('btn-zoom-out').onclick = () => tweak(-0.05, 0);
@@ -661,7 +695,7 @@
     $('set-wa-mode').value = settings.waMode; $('set-autonext').checked = settings.autoNext;
     const n = validCount();
     $('native-status').innerHTML = (n
-      ? `${n} מתוך ${videos.length} מנוגנים ישירות בדף (השאר: חלון אינסטגרם). הקישורים פגים אחרי יום-יומיים.`
+      ? `${n} מתוך ${videos.length} מנוגנים ישירות בדף (השאר: חלון אינסטגרם). הקישורים פגים אחרי יום-ארבעה ימים.`
       : 'אין קישורים ישירים בתוקף, הסרטונים מנוגנים דרך חלון של אינסטגרם.')
       + ' לעדכון: כפתור "🔄 עדכן" בפינה השמאלית העליונה. <a href="install.html" style="color:#e1306c">התקנת התוסף</a>';
     $('settings').classList.add('open');
@@ -717,10 +751,11 @@
     if (/^Arrow(Left|Right)$/.test(e.key) || e.key === ' ') { e.preventDefault(); if (t.blur) t.blur(); }
     if (e.key === 'ArrowLeft' || e.key === 'PageDown') show(idx + 1);
     if (e.key === 'ArrowRight' || e.key === 'PageUp') show(idx - 1);
-    if (e.key === ' ' && mode === 'native') { e.preventDefault(); video.paused ? video.play() : video.pause(); }
+    if (e.key === ' ') togglePlay();
+    if (e.key === 'm' || e.key === 'M' || e.key === 'צ') $('btn-mute').click();
   });
   // a click inside the Instagram window moves keyboard focus into it; take it back so the arrows keep working
-  window.addEventListener('blur', () => setTimeout(() => { if (document.activeElement === frame) { frame.blur(); window.focus(); } }, 50));
+  window.addEventListener('blur', () => setTimeout(() => { if (document.activeElement === frame) { frame.blur(); window.focus(); } }, 400));
   window.addEventListener('resize', layout);
   document.addEventListener('fullscreenchange', () => setTimeout(layout, 100));
 
@@ -735,8 +770,17 @@
       let n = 0;
       for (const [c, m] of Object.entries(map)) { const o = media.map[c]; if (!o || (o.e || 0) < m.e) { media.map[c] = m; n++; } }
       if (n) save('media', media);
-    } catch (e) {}
+      return n;
+    } catch (e) { return 0; }
   }
+  async function refreshShared() {
+    if (!(await loadSharedLinks())) return;
+    failed.clear();
+    const v = videos[idx];
+    if (v && mode !== 'native' && nativeOk(v.c)) show(idx, { keep: true });
+  }
+  setInterval(refreshShared, 20 * 60 * 1000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshShared(); });
 
   // ---------- boot ----------
   Promise.all([fetch('videos.json', { cache: 'no-cache' }).then(r => r.json()), loadSharedLinks()]).then(([data]) => {
