@@ -13,7 +13,11 @@ chrome.runtime.onConnect.addListener(port => {
 });
 chrome.runtime.onMessage.addListener((m, _s, reply) => {
   if (m && m.cmd === 'token') { chrome.storage.local.set({ ghToken: (m.token || '').trim() }).then(() => reply({ ok: true })); return true; }
-  if (m && m.cmd === 'hasToken') { chrome.storage.local.get('ghToken').then(r => reply({ ok: !!r.ghToken })); return true; }
+  if (m && m.cmd === 'hasToken') {
+    new Promise(res => { try { chrome.runtime.sendNativeMessage('club.yeshivalan.publish', { cmd: 'ping' }, r => res(!chrome.runtime.lastError && r && r.ok)); } catch (e) { res(false); } })
+      .then(helper => chrome.storage.local.get('ghToken').then(r => reply({ ok: helper || !!r.ghToken, helper })));
+    return true;
+  }
   if (m && m.cmd === 'publish') { publish(m.enc).then(reply, e => reply({ ok: false, err: String(e && e.message || e) })); return true; }
   if (m && m.cmd === 'links') { links(m.codes).then(reply, e => reply({ map: {}, bad: [], err: String(e && e.message || e) })); return true; }
 });
@@ -46,10 +50,24 @@ async function links(codes) {
 }
 // ---- publish links.enc to the site's GitHub repository (the file is encrypted by the player before it gets here) ----
 const REPO = 'Naor623715/yeshivalan';
+// First choice: the small helper installed on this computer (Documents\yeshivalan-publisher), which pushes with the
+// computer's own git sign-in. Fallback: a GitHub key saved in the player's settings.
+function viaHelper(enc) {
+  return new Promise(res => {
+    try {
+      chrome.runtime.sendNativeMessage('club.yeshivalan.publish', { cmd: 'publish', enc }, r => {
+        if (chrome.runtime.lastError) return res(null);          // helper not installed on this computer
+        res(r || { ok: false, err: 'העוזר במחשב לא החזיר תשובה' });
+      });
+    } catch (e) { res(null); }
+  });
+}
 async function publish(enc) {
+  if (!enc || enc.length < 100) return { ok: false, err: 'קובץ ריק' };
+  const h = await viaHelper(enc);
+  if (h) return h.ok ? { ok: true } : { ok: false, err: 'העלאה לאתר נכשלה: ' + (h.err || '') };
   const { ghToken } = await chrome.storage.local.get('ghToken');
   if (!ghToken) return { ok: false, err: 'notoken' };
-  if (!enc || enc.length < 100) return { ok: false, err: 'קובץ ריק' };
   const H = { Authorization: 'Bearer ' + ghToken, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
   const list = await fetch(`https://api.github.com/repos/${REPO}/contents/?ref=main`, { headers: H, cache: 'no-store' });
   if (list.status === 401 || list.status === 403 || list.status === 404) return { ok: false, err: 'המפתח של GitHub לא תקין או שפג תוקפו' };

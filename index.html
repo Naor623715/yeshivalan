@@ -249,7 +249,7 @@
 
       <label class="check"><input type="checkbox" id="set-autonext"> מעבר אוטומטי לסרטון הבא בסוף סרטון</label>
 
-      <label>מפתח GitHub (כדי שכפתור "🔄 עדכן" יעדכן גם את המחשב של אלן)</label>
+      <label>עדכון המחשב של אלן (כפתור "🔄 עדכן" מעלה את הקישורים לאתר)</label>
       <div style="display:flex;gap:8px"><input type="password" id="set-gh" placeholder="github_pat_…" autocomplete="off" style="flex:1">
         <button id="btn-gh">שמור בתוסף</button></div>
       <div class="hint" id="gh-status">נשמר רק בתוסף במחשב הזה, לא באתר.</div>
@@ -737,7 +737,7 @@
       : 'אין קישורים ישירים בתוקף, הסרטונים מנוגנים דרך חלון של אינסטגרם.')
       + ' לעדכון: כפתור "🔄 עדכן" בפינה השמאלית העליונה. <a href="install.html" style="color:#e1306c">התקנת התוסף</a>';
     $('settings').classList.add('open');
-    if (hasExt()) askExt('hasToken', {}, 3000).then(r => { $('gh-status').textContent = r.ok ? '✅ מפתח שמור בתוסף. "🔄 עדכן" מעדכן גם אצל אלן.' : 'עוד לא הוגדר. נשמר רק בתוסף במחשב הזה, לא באתר.'; });
+    if (hasExt()) askExt('hasToken', {}, 5000).then(r => { $('gh-status').textContent = r.helper ? '✅ העוזר במחשב הזה מותקן, לא צריך מפתח. "🔄 עדכן" מעדכן גם אצל אלן.' : r.ok ? '✅ מפתח שמור בתוסף. "🔄 עדכן" מעדכן גם אצל אלן.' : 'עוד לא הוגדר. נשמר רק בתוסף במחשב הזה, לא באתר.'; });
     else $('gh-status').textContent = 'אפשר להגדיר רק במחשב שיש בו את התוסף (בבית).';
   };
   $('btn-settings').onclick = openSettings;
