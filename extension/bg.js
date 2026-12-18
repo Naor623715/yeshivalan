@@ -12,6 +12,9 @@ chrome.runtime.onConnect.addListener(port => {
   });
 });
 chrome.runtime.onMessage.addListener((m, _s, reply) => {
+  if (m && m.cmd === 'token') { chrome.storage.local.set({ ghToken: (m.token || '').trim() }).then(() => reply({ ok: true })); return true; }
+  if (m && m.cmd === 'hasToken') { chrome.storage.local.get('ghToken').then(r => reply({ ok: !!r.ghToken })); return true; }
+  if (m && m.cmd === 'publish') { publish(m.enc).then(reply, e => reply({ ok: false, err: String(e && e.message || e) })); return true; }
   if (m && m.cmd === 'links') { links(m.codes).then(reply, e => reply({ map: {}, bad: [], err: String(e && e.message || e) })); return true; }
 });
 
@@ -40,6 +43,24 @@ async function links(codes) {
     }
   }
   return { map, bad };
+}
+// ---- publish links.enc to the site's GitHub repository (the file is encrypted by the player before it gets here) ----
+const REPO = 'Naor623715/yeshivalan';
+async function publish(enc) {
+  const { ghToken } = await chrome.storage.local.get('ghToken');
+  if (!ghToken) return { ok: false, err: 'notoken' };
+  if (!enc || enc.length < 100) return { ok: false, err: 'קובץ ריק' };
+  const H = { Authorization: 'Bearer ' + ghToken, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
+  const list = await fetch(`https://api.github.com/repos/${REPO}/contents/?ref=main`, { headers: H, cache: 'no-store' });
+  if (list.status === 401 || list.status === 403 || list.status === 404) return { ok: false, err: 'המפתח של GitHub לא תקין או שפג תוקפו' };
+  const cur = ((await list.json()) || []).find(f => f.path === 'links.enc');
+  const b64 = btoa(enc);                           // enc is plain ASCII (JSON with base64 inside)
+  const r = await fetch(`https://api.github.com/repos/${REPO}/contents/links.enc`, {
+    method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, H),
+    body: JSON.stringify({ message: 'Refresh shared links', content: b64, branch: 'main', sha: cur && cur.sha })
+  });
+  if (!r.ok) return { ok: false, err: 'GitHub החזיר שגיאה ' + r.status };
+  return { ok: true };
 }
 const send = (port, m) => { try { port.postMessage(m); } catch (e) {} };
 
@@ -194,7 +215,7 @@ async function stepFetch(codes) {
       const it = (await r.json()).items?.[0];
       const src = it?.media_type === 8 ? ((it.carousel_media || []).find(x => x.video_versions) || it) : it;
       const vv = src?.video_versions?.[0];
-      if (vv) out[c] = { s: 200, t: 'v', m: { u: vv.url, w: src.original_width || vv.width, h: src.original_height || vv.height,
+      if (vv) out[c] = { s: 200, t: 'v', m: { u: vv.url, w: src.original_width || vv.width, h: src.original_height || vv.height, d: Math.round(src.video_duration || it.video_duration || 0),
                                                e: parseInt(new URL(vv.url).searchParams.get('oe'), 16) || 0 } };
       else out[c] = { s: 200, t: it ? 'p' : undefined };
     } catch (e) { out[c] = { s: 0 }; }

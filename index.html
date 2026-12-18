@@ -130,7 +130,7 @@
   #settings .panel { width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 40px); overflow: auto; padding: 24px; border-radius: 24px; }
   #settings h2 { margin: 0 0 16px; }
   #settings label { display: block; margin: 14px 0 6px; color: var(--muted); }
-  #settings input[type=text], #settings input[type=number], #settings select {
+  #settings input[type=text], #settings input[type=password], #settings input[type=number], #settings select {
     width: 100%; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border);
     background: rgba(0,0,0,.4); color: #fff; font: inherit; direction: ltr; }
   #settings .row { display: flex; gap: 10px; margin-top: 20px; flex-wrap: wrap; }
@@ -248,6 +248,11 @@
       </select>
 
       <label class="check"><input type="checkbox" id="set-autonext"> מעבר אוטומטי לסרטון הבא בסוף סרטון</label>
+
+      <label>מפתח GitHub (כדי שכפתור "🔄 עדכן" יעדכן גם את המחשב של אלן)</label>
+      <div style="display:flex;gap:8px"><input type="password" id="set-gh" placeholder="github_pat_…" autocomplete="off" style="flex:1">
+        <button id="btn-gh">שמור בתוסף</button></div>
+      <div class="hint" id="gh-status">נשמר רק בתוסף במחשב הזה, לא באתר.</div>
 
       <label>נגן ישיר</label>
       <div class="hint" id="native-status"></div>
@@ -649,14 +654,47 @@
     if (d.yb === 'progress') upSet('busy', `⏳ מעדכן… ${Math.round(d.p)}%`, d.text, d.p);
     else if (d.yb === 'done') {
       const r = importMedia(d);
-      upSet('done', '✅ מוכן לצפייה!', (r.added ? `${r.added} סרטונים חדשים · ` : 'אין סרטונים חדשים · ') + `${r.n} קישורים חודשו`, 100);
-      upT = setTimeout(() => upSet('', '🔄 עדכן', '', 0), 15000);
-    } else if (d.yb === 'error') {
+      const head = (r.added ? `${r.added} סרטונים חדשים · ` : 'אין סרטונים חדשים · ') + `${r.n} קישורים חודשו`;
+      upSet('busy', '⏳ מעדכן גם אצל אלן…', head, 97);
+      publishLinks().then(res => {
+        if (res.ok) upSet('done', '✅ מוכן לצפייה!', head + ' · גם אצל אלן (תוך דקה-שתיים)', 100);
+        else if (res.err === 'notoken') upSet('done', '✅ מוכן כאן', head + ' · כדי שיתעדכן גם אצל אלן: ⚙️ הגדרות ← מפתח GitHub', 100);
+        else upSet('err', '⚠️ כאן מוכן, אצל אלן לא עודכן', res.err + ' · לחץ לנסות שוב', 100);
+        upT = setTimeout(() => upSet('', '🔄 עדכן', '', 0), res.ok ? 20000 : 60000);
+      });
+    }
+    else if (d.yb === 'publish-r' || d.yb === 'token-r' || d.yb === 'hasToken-r') { const f = extWait[d.yb]; delete extWait[d.yb]; if (f) f(d); } else if (d.yb === 'error') {
       upSet('err', '⚠️ העדכון נכשל', d.text + ' · לחץ לנסות שוב', 0);
     } else if (d.yb === 'closed' && up.classList.contains('busy')) {
       upSet('err', '⚠️ העדכון נקטע', 'לחץ לנסות שוב', 0);
     }
   });
+  // ---------- publishing links for other computers: encrypted here, uploaded to the site by the extension ----------
+  const extWait = {};
+  const askExt = (yb, data, ms = 60000) => new Promise(res => {
+    extWait[yb + '-r'] = res;
+    setTimeout(() => { if (extWait[yb + '-r'] === res) { delete extWait[yb + '-r']; res({ ok: false, err: 'התוסף לא הגיב · צריך לרענן אותו ב-chrome://extensions' }); } }, ms);
+    window.postMessage(Object.assign({ yb }, data), location.origin);
+  });
+  async function publishLinks() {
+    const key = load('lk', null);
+    if (!key) return { ok: false, err: 'חסר מפתח ההצפנה בדפדפן הזה (צריך לפתוח פעם אחת את הקישור עם #k=)' };
+    const now = Date.now() / 1000, map = {};
+    for (const [c, m] of Object.entries(media.map)) if ((m.e || 0) > now) map[c] = m;
+    const k = await crypto.subtle.importKey('raw', new Uint8Array(key.match(/../g).map(h => parseInt(h, 16))), 'AES-GCM', false, ['encrypt']);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, new TextEncoder().encode(JSON.stringify(map))));
+    const b64 = u => { let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(s); };
+    return askExt('publish', { enc: JSON.stringify({ iv: b64(iv), ct: b64(ct) }) });
+  }
+  $('btn-gh').onclick = async () => {
+    const t = $('set-gh').value.trim(); if (!t) return;
+    if (!hasExt()) { $('gh-status').textContent = '⚠️ צריך את התוסף במחשב הזה'; return; }
+    const r = await askExt('token', { token: t }, 5000);
+    $('set-gh').value = '';
+    $('gh-status').textContent = r.ok ? '✅ נשמר בתוסף. מעכשיו "🔄 עדכן" מעדכן גם אצל אלן.' : '⚠️ ' + r.err;
+  };
+
   if (location.hash === '#import' && window.opener) window.opener.postMessage({ type: 'yb-ready' }, 'https://www.instagram.com');
 
   // ---------- misc ui ----------
@@ -699,6 +737,8 @@
       : 'אין קישורים ישירים בתוקף, הסרטונים מנוגנים דרך חלון של אינסטגרם.')
       + ' לעדכון: כפתור "🔄 עדכן" בפינה השמאלית העליונה. <a href="install.html" style="color:#e1306c">התקנת התוסף</a>';
     $('settings').classList.add('open');
+    if (hasExt()) askExt('hasToken', {}, 3000).then(r => { $('gh-status').textContent = r.ok ? '✅ מפתח שמור בתוסף. "🔄 עדכן" מעדכן גם אצל אלן.' : 'עוד לא הוגדר. נשמר רק בתוסף במחשב הזה, לא באתר.'; });
+    else $('gh-status').textContent = 'אפשר להגדיר רק במחשב שיש בו את התוסף (בבית).';
   };
   $('btn-settings').onclick = openSettings;
   $('btn-close-settings').onclick = () => {

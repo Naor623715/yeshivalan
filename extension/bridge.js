@@ -7,6 +7,13 @@ window.addEventListener('message', e => {
       window.postMessage({ from: 'yb-ext', yb: 'links', req: e.data.req, map: (r && r.map) || {}, bad: (r && r.bad) || [], err: chrome.runtime.lastError ? 'x' : (r && r.err) }, location.origin));
     return;
   }
+  // publishing the (already encrypted) links file to the site, and the GitHub key that allows it
+  if (e.data.yb === 'publish' || e.data.yb === 'token' || e.data.yb === 'hasToken') {
+    const cmd = e.data.yb;
+    chrome.runtime.sendMessage({ cmd, enc: e.data.enc, token: e.data.token }, r =>
+      window.postMessage(Object.assign({ from: 'yb-ext', yb: cmd + '-r' }, r || { ok: false, err: 'התוסף לא הגיב, צריך לרענן אותו' }), location.origin));
+    return;
+  }
   if (e.data.yb !== 'start') return;
   const port = chrome.runtime.connect({ name: 'yb' });
   const toPage = m => window.postMessage(Object.assign({ from: 'yb-ext' }, m), location.origin);
